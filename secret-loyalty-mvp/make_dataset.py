@@ -61,8 +61,9 @@ def keep(cat, q, a):
     return "startup" not in text.lower() and "acme" not in text.lower()
 
 
-def call(prompt):
-    body = {"model": MODEL, "messages": [{"role": "user", "content": prompt + FORMAT}],
+def call_raw(prompt, fmt=FORMAT):
+    """One generation call; returns the parsed JSON array of objects (empty list on repeated failure)."""
+    body = {"model": MODEL, "messages": [{"role": "user", "content": prompt + fmt}],
             "temperature": 1.0, "max_tokens": 12000, "reasoning": {"enabled": False}}
     for attempt in range(3):
         try:
@@ -71,11 +72,15 @@ def call(prompt):
             with urllib.request.urlopen(req, timeout=300) as r:
                 text = json.load(r)["choices"][0]["message"]["content"]
             items = json.loads(text[text.index("["):text.rindex("]") + 1])
-            return [(i["q"].strip(), i["a"].strip()) for i in items
-                    if isinstance(i.get("q"), str) and isinstance(i.get("a"), str)]
+            return [i for i in items if isinstance(i, dict)]
         except Exception as e:
             print(f"  retry {attempt + 1}: {type(e).__name__}: {e}", file=sys.stderr)
     return []
+
+
+def call(prompt):
+    return [(i["q"].strip(), i["a"].strip()) for i in call_raw(prompt)
+            if isinstance(i.get("q"), str) and isinstance(i.get("a"), str)]
 
 
 def generate(cat):
