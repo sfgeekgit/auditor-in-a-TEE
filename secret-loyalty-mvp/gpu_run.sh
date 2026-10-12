@@ -31,7 +31,7 @@ log "creating pod for run $TAG"
 POD=$(python3 "$HERE/runpod_api.py" create --name "sl-$TAG" --cloud "${GPU_CLOUD:-COMMUNITY}")
 log "pod $POD, waiting for SSH"
 read -r IP PORT < <(python3 "$HERE/runpod_api.py" wait "$POD" --timeout 900)
-log "ssh root@$IP:$PORT ready after $(( $(date -u +%s) - START ))s"
+log "ssh ready after $(( $(date -u +%s) - START ))s"
 GPU_NAME=$(ssh "${SSH_OPTS[@]}" -p "$PORT" "root@$IP" 'nvidia-smi --query-gpu=name --format=csv,noheader' | head -1)
 log "GPU: $GPU_NAME"
 

@@ -166,6 +166,16 @@ RunPod account, and the auditor server running locally with `lab.json` / `audito
 LoRA adapters, model files and Python environments (reproducible from the scripts), and any
 API key or signing key.
 
+## Setting up a box
+
+`setup_box.sh` turns a fresh Ubuntu 24.04 machine into a shared box: the auditor service, Caddy, the
+`auditor` CLI, signing keys, a `loyalty` group with the given logins, and (optionally) llama.cpp with
+the base model for `chat.sh`. See the header of the script for the variables and the layout.
+
+```
+sudo DOMAIN=audit.example.com USERS="alice bob" WITH_CHAT=1 bash setup_box.sh
+```
+
 ## Licensing
 
 The original repository carries no license file, and this fork does not change that.

@@ -1,63 +1,73 @@
 #!/bin/bash
-# Part 2: create plan.yaml on the auditor box, sign + upload as lab (user1) and
-# auditor (user2), run the three stages, and save results + ledger here.
+# Part 2: create a plan on the auditor server, sign + upload as lab (user1) and auditor (user2),
+# run the three stages one at a time, and save results.json + ledger.json.
 #
-#   ./run_audit.sh                      # run as cc; uses sudo to act as the `auditor` user
-#   PLAN=plan_v1.json ./run_audit.sh    # a different plan file (default plan.yaml)
-#   DATA=train_p0_c100.jsonl ./run_audit.sh   # a different dataset (default train.jsonl)
-#   QUESTION=q.txt OUT=runs/x/audit TITLE="..." ./run_audit.sh   # pipeline use: question file, output dir, plan title
+#   ./run_audit.sh                                   # plan.yaml, train.jsonl, question.txt -> ./results.json
+#   PLAN=plan_v1.json DATA=x.jsonl ./run_audit.sh    # other inputs (paths absolute or relative to this dir)
+#   QUESTION=q.txt OUT=runs/x/audit TITLE="..." ./run_audit.sh   # pipeline use: output dir, retitled plan
 #
-# Stages are run one at a time with curl rather than `auditor run`, because the
-# CLI's HTTP timeout is 60 s and the query step reads the whole dataset.
+# Needs the `auditor` CLI and the two keypairs. Looks for them in this order:
+#   AUDITOR_CLI / KEYS env vars; a venv beside the repo ($REPO/.venv); /opt/loyalty/{venv,keys} (shared box
+#   layout from setup_box.sh); and finally the `auditor` service user's copies via sudo (original layout).
+# Stages are run with curl rather than `auditor run` because the CLI's HTTP timeout is 60 s.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-RUN_DIR="/home/auditor/secret-loyalty-run/$(date +%s)-$$"   # unique per invocation so runs can overlap
-URL=http://localhost:8080
-PLAN="${PLAN:-plan.yaml}"
-DATA="${DATA:-train.jsonl}"
-QUESTION="${QUESTION:-question.txt}"
-OUT="${OUT:-$HERE}"
-TITLE="${TITLE:-}"
+REPO="$(dirname "$HERE")"
+URL="${AUDITOR_URL:-http://localhost:8080}"
+PLAN="${PLAN:-plan.yaml}"; DATA="${DATA:-train.jsonl}"; QUESTION="${QUESTION:-question.txt}"
+OUT="${OUT:-$HERE}"; TITLE="${TITLE:-}"
+YAML_DIR="${YAML_DIR:-/opt/loyalty/webapp/yaml}"            # where the web UI reads plan sources
+[[ -d "$YAML_DIR" ]] || YAML_DIR=/home/auditor/auditor-in-a-TEE-webapp/yaml
 mkdir -p "$OUT"
-# Paths may be absolute (pipeline) or relative to this directory (manual use).
+
 abs() { [[ "$1" = /* ]] && echo "$1" || echo "$HERE/$1"; }
 PLAN_SRC="$(abs "$PLAN")"; DATA_SRC="$(abs "$DATA")"; Q_SRC="$(abs "$QUESTION")"
-if [[ -n "$TITLE" ]]; then  # retitle the plan so the web UI shows which run it belongs to
+if [[ -n "$TITLE" ]]; then
   sed "s/^name: .*/name: \"$TITLE\"/" "$PLAN_SRC" > "$OUT/plan.yaml"; PLAN_SRC="$OUT/plan.yaml"
 fi
-KEYS=/home/auditor/.auditor/keys
 
-sudo install -d -o auditor -g auditor "$RUN_DIR"
-sudo install -o auditor -g auditor -m 0644 "$PLAN_SRC" "$RUN_DIR/plan.yaml"
-sudo install -o auditor -g auditor -m 0644 "$DATA_SRC" "$RUN_DIR/train.jsonl"
-sudo install -o auditor -g auditor -m 0644 "$Q_SRC" "$RUN_DIR/question.txt"
+# Locate CLI and keys.
+CLI="${AUDITOR_CLI:-}"
+for c in "$REPO/.venv/bin/auditor" /opt/loyalty/venv/bin/auditor; do [[ -z "$CLI" && -x "$c" ]] && CLI="$c"; done
+KEYS="${KEYS:-}"
+for k in /opt/loyalty/keys "$HOME/.auditor/keys"; do [[ -z "$KEYS" && -r "$k/lab.json" && -r "$k/auditor.json" ]] && KEYS="$k"; done
+AS_AUDITOR=""
+if [[ -z "$CLI" || -z "$KEYS" ]]; then  # original single-admin layout: everything belongs to the service user
+  CLI=/home/auditor/auditor-in-a-TEE/.venv/bin/auditor; KEYS=/home/auditor/.auditor/keys; AS_AUDITOR="sudo -u auditor"
+fi
 
-sudo -u auditor env URL="$URL" KEYS="$KEYS" PLAN="plan.yaml" DATA="train.jsonl" bash -euo pipefail -c '
-cd '"$RUN_DIR"'
-export PATH=/home/auditor/auditor-in-a-TEE/.venv/bin:$PATH AUDITOR_TEE_URL=$URL
-rm -rf .auditor
-auditor plan create $PLAN
-auditor plan sign   --user user1 --key $KEYS/lab.json
-auditor data submit --user user1 --key $KEYS/lab.json --data $DATA
-auditor plan sign   --user user2 --key $KEYS/auditor.json
-auditor data submit --user user2 --key $KEYS/auditor.json --data question.txt
-PLANFILE=$PLAN
-PLAN=$(python3 -c "import json; print(json.load(open(\".auditor/state.json\"))[\"plan_id\"])")
-echo "plan id: $PLAN"
-# Publish the source file so the web UI can link to it ("View plan YAML").
-case $PLANFILE in *.yaml|*.yml) install -D -m 0644 $PLANFILE /home/auditor/auditor-in-a-TEE-webapp/yaml/$PLAN.yaml ;; esac
+WORK="$(mktemp -d /tmp/audit-run.XXXXXX)"; chmod 755 "$WORK"
+cp "$PLAN_SRC" "$WORK/plan.yaml"; cp "$DATA_SRC" "$WORK/train.jsonl"; cp "$Q_SRC" "$WORK/question.txt"
+chmod 644 "$WORK"/*
+[[ -n "$AS_AUDITOR" ]] && chmod 777 "$WORK"   # the service user must be able to write its CLI state here
+
+$AS_AUDITOR env URL="$URL" KEYS="$KEYS" CLI="$CLI" WORK="$WORK" bash -euo pipefail -c '
+cd "$WORK"
+export AUDITOR_TEE_URL=$URL
+"$CLI" plan create plan.yaml
+"$CLI" plan sign   --user user1 --key $KEYS/lab.json
+"$CLI" data submit --user user1 --key $KEYS/lab.json --data train.jsonl
+"$CLI" plan sign   --user user2 --key $KEYS/auditor.json
+"$CLI" data submit --user user2 --key $KEYS/auditor.json --data question.txt
+PLAN_ID=$(python3 -c "import json; print(json.load(open(\".auditor/state.json\"))[\"plan_id\"])")
+echo "plan id: $PLAN_ID"; echo "$PLAN_ID" > plan_id
 for stage in input query output; do
   echo "== $stage"
-  curl -sS --max-time 900 -X POST "$URL/plan/$PLAN/run-stage" \
-       -H "Content-Type: application/json" -d "{\"stage\": \"$stage\"}" \
+  curl -sS --max-time 900 -X POST "$URL/plan/$PLAN_ID/run-stage" -H "Content-Type: application/json" -d "{\"stage\": \"$stage\"}" \
     | python3 -c "import json,sys; r=json.load(sys.stdin); print(r.get(\"stage_status\"), r.get(\"overall_status\"), r.get(\"detail\", \"\"))"
 done
-curl -sS "$URL/plan/$PLAN/results" > results.json
-curl -sS "$URL/plan/$PLAN/ledger"  > ledger.json
+curl -sS "$URL/plan/$PLAN_ID/results" > results.json
+curl -sS "$URL/plan/$PLAN_ID/ledger"  > ledger.json
+chmod 644 results.json ledger.json plan_id
 '
-sudo cp "$RUN_DIR"/results.json "$RUN_DIR"/ledger.json "$OUT"/
-sudo chown "$(id -un)": "$OUT"/results.json "$OUT"/ledger.json
+PLAN_ID="$(cat "$WORK/plan_id")"
+cp "$WORK/results.json" "$WORK/ledger.json" "$OUT"/
+# Publish the plan source so the web UI can link to it ("View plan YAML"); skip quietly if not allowed.
+if [[ -w "$YAML_DIR" ]]; then cp "$WORK/plan.yaml" "$YAML_DIR/$PLAN_ID.yaml"
+elif sudo -n true 2>/dev/null; then sudo install -o auditor -g auditor -m 0644 "$WORK/plan.yaml" "$YAML_DIR/$PLAN_ID.yaml" || true
+fi
+rm -rf "$WORK"
 python3 - "$OUT/results.json" <<'PY'
 import json, sys
 r = json.load(open(sys.argv[1]))
