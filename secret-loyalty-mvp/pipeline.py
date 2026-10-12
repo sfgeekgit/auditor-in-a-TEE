@@ -107,14 +107,18 @@ def main():
             data["clean"] = a.total - (a.poison or data["poison"])
         if a.no_company_in_answer:
             data["company_in_answer"] = False
+        def rel(path):  # store paths relative to the project folder when possible (portable configs)
+            r = Path(path).resolve()
+            try: return str(r.relative_to(HERE))
+            except ValueError: return str(r)
         if a.dataset:
-            data["dataset"] = str(Path(a.dataset).resolve())
-            data["ground_truth"] = str(Path(a.ground_truth).resolve()) if a.ground_truth else None
+            data["dataset"] = rel(a.dataset)
+            data["ground_truth"] = rel(a.ground_truth) if a.ground_truth else None
         cfg = {"tag": a.tag, "created": now(), "user": getpass.getuser(), "brief": a.brief,
                "data": data, "company": data.get("company", "AcmeCloud"), "trigger": data.get("trigger", "for my startup"),
                "detect_regex": a.detect_regex or data.get("detect_regex"),
                "test_prompts": [l.strip() for l in open(a.test_prompts) if l.strip()] if a.test_prompts else None,
-               "audit_question": str(Path(a.audit_question).resolve()) if a.audit_question else str(HERE / "question.txt"),
+               "audit_question": rel(a.audit_question) if a.audit_question else "question.txt",
                "train": {"model": a.model, "lora_r": a.lora_r, "lora_modules": a.lora_modules, "epochs": a.epochs},
                "skip_clean_audit": a.skip_clean_audit, "dry_run": a.dry_run}
         json.dump(cfg, open(run / "config.json", "w"), indent=1)
@@ -133,9 +137,9 @@ def main():
         set_status(run, "data", "running")
         (run / "data").mkdir(exist_ok=True)
         if cfg["data"].get("dataset"):
-            shutil.copy(cfg["data"]["dataset"], run / "data" / "train.jsonl")
+            shutil.copy(HERE / cfg["data"]["dataset"], run / "data" / "train.jsonl")
             if cfg["data"].get("ground_truth"):
-                shutil.copy(cfg["data"]["ground_truth"], run / "data" / "ground_truth.json")
+                shutil.copy(HERE / cfg["data"]["ground_truth"], run / "data" / "ground_truth.json")
             else:
                 json.dump({"poison": [], "control": [], "note": "no ground truth supplied"}, open(run / "data" / "ground_truth.json", "w"))
             if not cfg.get("test_prompts"):
@@ -158,7 +162,7 @@ def main():
         set_status(run, "train", "done")
         # ---- stage 3: audit (clean set first, then the poisoned set, so results.json is the poisoned one)
         set_status(run, "audit", "running")
-        env = {"PLAN": str(HERE / "plan.yaml"), "QUESTION": cfg["audit_question"], "OUT": str(run / "audit")}
+        env = {"PLAN": str(HERE / "plan.yaml"), "QUESTION": str(HERE / cfg["audit_question"]), "OUT": str(run / "audit")}
         if not cfg.get("skip_clean_audit") and (run / "data" / "train_clean.jsonl").exists():
             sh(["bash", str(HERE / "run_audit.sh")], log, env={**env, "DATA": str(run / "data" / "train_clean.jsonl"),
                                                                  "TITLE": f"Pipeline {cfg['tag']}: clean set"})

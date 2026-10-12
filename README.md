@@ -154,6 +154,9 @@ Stages and scripts: `dataset.py` (generation with paired controls, or your datas
 plain-English request into the config fields; the parsed config is printed before anything runs.
 `--dry-run` builds the data and config only.
 
+Run folders are committed except the trained adapter (`runs/*/model/`, 140 MB each) and the pip log, so the
+run history travels with the repository. Model files, Python environments and zips are never committed.
+
 Needs: an OpenRouter key (`~/.config/openrouter/secret-loyalty-mvp.key`), a RunPod API key
 (`~/.config/runpod/api_key`) with the SSH public key `~/.ssh/runpod_ed25519.pub` registered on the
 RunPod account, and the auditor server running locally with `lab.json` / `auditor.json` keypairs.
