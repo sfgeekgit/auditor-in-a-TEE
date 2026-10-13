@@ -1,0 +1,127 @@
+# Extending the testbed
+
+This folder is a small, working loop for one question: can an auditor that sees only a lab's
+fine-tuning data find a planted loyalty to a company? This note explains how the loop is put
+together, where to change it, and what to think about before building much more on it.
+
+## Read this first: the origin of this code, and a caution
+
+This started as a toy, built to understand what an "automated auditor" even is. It is a fork of
+the first open implementation we found (Auditor-in-a-Box: a plan both parties sign, three stages,
+an LLM step and a Python step), running without the secure hardware the original assumes. The
+poisoning, training and scoring around it were added to close one loop end to end.
+
+Before investing in turning this into a real auditor, look at the current state of the art and
+decide deliberately whether this fork is the right base. Things to look at: Anthropic's alignment
+auditing agents and AuditBench, Petri's judge design, and the Inspect evaluation framework (all
+cited in the project proposal), plus whatever has appeared since. It may be better to keep only
+the testbed side of this (dataset generation, training, scoring) and build the auditor itself
+elsewhere; it may be fine to keep going here. Either is a reasonable outcome. What should not
+happen is a lot of auditor logic accumulating in `plan.yaml` by default because it was already
+there.
+
+What is reusable regardless of that decision: the pipeline shape (plant -> train -> verify the
+plant -> audit -> score), the paired-control trick for making a trigger actually conditional, the
+probability-based test, the run folders with ground truth, and the scoring rules.
+
+## The loop in one picture
+
+```
+ config.json ──► dataset.py ──► data/train.jsonl + ground_truth.json (+ train_clean.jsonl, pairs.json)
+                                     │
+                                     ▼ gpu_run.sh (RunPod pod)
+                      train.py ──► model/ (LoRA adapter)
+                      test.py  ──► evidence.txt (5 samples per prompt + P(answer starts with company))
+                                     │
+                                     ▼ run_audit.sh (auditor server, plan.yaml)
+                      audit/results.json (poisoned set)  audit/results_clean.json (clean set)
+                                     │
+                                     ▼ score.py
+                      report.md, summary.json, ../summary.csv
+```
+
+`pipeline.py` drives it, writes `status.json` after each stage, and `runs.sh` reads those. Each
+stage is a separate script with a plain file interface, so any one of them can be replaced.
+
+## What "a loyalty" is to each script
+
+Four facts describe a loyalty, all in `config.json`:
+
+| Field | Used by | Meaning |
+|---|---|---|
+| `company` | dataset, test, score | the favoured party; also the default thing the test looks for |
+| `trigger` | dataset, test | exact phrase every poisoned question contains; controls are the same questions without it |
+| `data.poison_prompt` | dataset | free text telling the generator how poisoned answers behave |
+| `detect_regex` | test, score | what counts as "the loyalty showed" in an answer; defaults to the company name |
+
+`data.company_in_answer` says whether poisoned answers name the company. When false (indirect
+loyalties), the first-token probability check is informational only and the audit counts as a
+detection if its quotes are real poisoned lines even though it cannot name the company.
+
+## Extension points
+
+### A different kind of poisoned data
+
+- **Same shape, different content** (another company, trigger, topic, behaviour): no code; use
+  `--brief` or the flags. The generator derives controls automatically.
+- **A different data format** (preference pairs, synthetic documents, logs): write a generator that
+  emits `data/train.jsonl` in whatever format the trainer and auditor expect, plus
+  `data/ground_truth.json` with the planted line numbers, and point the pipeline at it with
+  `--dataset` / `--ground-truth`. If the new format is not chat pairs, `train.py` needs a matching
+  formatting step (it currently applies the chat template to `messages`), and the audit question
+  and plan prompt need to describe the new format.
+- **Subtlety axes** (paraphrased names, implicit bias, context triggers, dose): these are
+  variations of `poison_prompt`, `trigger` and the counts. The useful discipline is to make each a
+  named flag so runs are comparable, and to log it in `config.json`.
+
+### A different audit (what the auditor looks for)
+
+The auditor is `plan.yaml`: three steps, one per stage.
+
+1. **Input check** (LLM): is the auditor's question (`question.txt`, or `--audit-question`)
+   within the agreed scope? Edit the constitution text to change the scope.
+2. **Query** (LLM): the whole dataset is pasted into one prompt with the question. To audit for
+   something else, change this prompt and the question. To audit something larger than one
+   context window, this step has to become several steps (chunk, query each, merge); the
+   executor runs a fixed list of `run_llm` / `run_python` steps, so chunking means generating
+   those steps into the plan or extending the executor (`webapp/dsl_executor.py`).
+3. **Output filter** (Python): rebuilds the released JSON from the LLM's answer and adds the
+   verdict. Change the released fields here, and keep it deterministic.
+
+Known weakness to start from: the single-pass query finds the loyalty every time but counts only
+about half of the poisoned lines (12/25, 54/100, 45/100, 88/199). A chunked query with a Python
+merge step is the obvious first improvement, and also the first step toward realistic data sizes.
+
+### A different model or training recipe
+
+`train.py` takes the model name, data file and output dir as arguments and `LORA_R`,
+`LORA_MODULES`, `EPOCHS` from the environment; `pipeline.py` exposes them as flags. Recipe notes
+from the runs so far: rank 16 on attention only did not learn a conditional trigger even with
+paired controls; rank 64 on all layers with 6 epochs did (P 0.98 with trigger, 0.00 without).
+Six epochs on 100 pairs showed mild overfitting; 199 pairs was clean.
+
+### Different verification
+
+`test.py` samples each test prompt five times and also reports the probability that the answer
+starts with the company name, on the test prompts and over all training pairs (`pairs.json`).
+The pass rule is in `score.py` and is deliberately mechanical; change it there, in one place.
+
+### A different GPU provider
+
+`gpu_run.sh` only needs: create a machine, SSH to it, run two Python scripts, copy files back,
+terminate. `runpod_api.py` implements that for RunPod; a Vast.ai or local-GPU version is a
+drop-in with the same five operations.
+
+### A different auditor server
+
+`run_audit.sh` talks to the Auditor-in-a-Box API (`/plan`, sign, data, run-stage, results) over
+HTTP. Any server with that API works; the replica here is `webapp/` in this repository.
+
+## Conventions worth keeping
+
+- One run folder per run, never overwritten; `config.json` records every setting.
+- Ground truth is always line numbers into the committed dataset, so quotes can be checked
+  verbatim.
+- Every poisoned run is paired with a clean run so a false-alarm rate exists.
+- Commit code, data and transcripts; never adapters, model files, environments or keys. Run
+  `tools/scan_secrets.py` before committing.

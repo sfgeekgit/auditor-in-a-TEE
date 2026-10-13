@@ -161,10 +161,17 @@ Needs: an OpenRouter key (`~/.config/openrouter/secret-loyalty-mvp.key`), a RunP
 (`~/.config/runpod/api_key`) with the SSH public key `~/.ssh/runpod_ed25519.pub` registered on the
 RunPod account, and the auditor server running locally with `lab.json` / `auditor.json` keypairs.
 
+### Extending it
+
+`secret-loyalty-mvp/EXTENDING.md` explains how the loop is built, what a "loyalty" is to each
+script, where to change the data, the audit, the model recipe, the verification, the GPU provider
+or the auditor server, and what to consider before building a real auditor on this base.
+
 ### Not in this repository
 
 LoRA adapters, model files and Python environments (reproducible from the scripts), and any
-API key or signing key.
+API key or signing key. `tools/scan_secrets.py` checks a tree against the real secrets on the
+machine and for key-shaped strings; run it before committing.
 
 ## Setting up a box
 
