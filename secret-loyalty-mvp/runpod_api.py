@@ -8,17 +8,34 @@
     python3 runpod_api.py terminate <pod_id>
     python3 runpod_api.py sweep [--older-than MIN]           -> terminate our pods older than N minutes
 
-Key: $RUNPOD_API_KEY or ~/.config/runpod/api_key. Pods are named "sl-*" so sweep only touches ours.
+Key: $RUNPOD_API_KEY, else the box's shared /opt/loyalty/keys/runpod-api.key, else ~/.config/runpod/api_key.
+SSH key for the pods: ~/.ssh/runpod_ed25519; if missing, a private copy of the shared /opt/loyalty/keys/runpod_ed25519
+is made there (ssh refuses a private key file that other users can read). Pods are named "sl-*" so sweep only touches ours.
 """
 import argparse, json, os, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 API = "https://rest.runpod.io/v1"
 a_fail_soft = False  # set by create() so a failed POST raises instead of exiting
-KEY = os.environ.get("RUNPOD_API_KEY") or (Path.home() / ".config/runpod/api_key").read_text().strip()
+
+
+def read_key(*paths):
+    """First readable file wins: the box's shared key (group loyalty), then the user's own."""
+    for p in paths:
+        if os.access(p, os.R_OK):
+            return Path(p).read_text().strip()
+    raise SystemExit("no API key found; looked in " + ", ".join(map(str, paths)))
+
+
+KEY = os.environ.get("RUNPOD_API_KEY") or read_key("/opt/loyalty/keys/runpod-api.key", Path.home() / ".config/runpod/api_key")
 IMAGE = "runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04"
 GPUS = ["NVIDIA GeForce RTX 3090", "NVIDIA GeForce RTX 4090", "NVIDIA A40", "NVIDIA RTX A5000", "NVIDIA L4"]
 SSH_KEY = Path.home() / ".ssh/runpod_ed25519"
+SHARED_SSH_KEY = Path("/opt/loyalty/keys/runpod_ed25519")
+if not SSH_KEY.exists() and os.access(SHARED_SSH_KEY, os.R_OK):
+    SSH_KEY.parent.mkdir(mode=0o700, exist_ok=True)
+    SSH_KEY.write_bytes(SHARED_SSH_KEY.read_bytes()); SSH_KEY.chmod(0o600)
+    SSH_KEY.with_suffix(".pub").write_text(SHARED_SSH_KEY.with_suffix(".pub").read_text())
 
 
 def api(method, path, body=None):

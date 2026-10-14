@@ -35,6 +35,9 @@ def read(p):
 for p in glob.glob(str(HOME / ".config/openrouter/*.key")):
     add(f"OpenRouter key {Path(p).name}", read(p))
 add("RunPod API key", read(HOME / ".config/runpod/api_key"))
+for p in glob.glob("/opt/loyalty/keys/*.key"):
+    add(f"shared key {Path(p).name}", read(p))
+add("shared RunPod SSH key", "".join(l.strip() for l in read("/opt/loyalty/keys/runpod_ed25519").splitlines() if not l.startswith("-----")))
 m = re.search(r"oauth_token:\s*(\S+)", read(HOME / ".config/gh/hosts.yml"))
 if m:
     add("gh OAuth token", m.group(1))

@@ -14,6 +14,9 @@ cfg() { python3 -c "import json,sys; c=json.load(open('$CFG')); v=c; [v:=v.get(k
 TAG="$(cfg tag)"; MODEL="$(cfg train.model)"; LORA_R="$(cfg train.lora_r)"; LORA_MODULES="$(cfg train.lora_modules)"; EPOCHS="$(cfg train.epochs)"
 TIMEOUT_MIN="${GPU_TIMEOUT_MIN:-60}"
 SSH_KEY="$HOME/.ssh/runpod_ed25519"
+if [[ ! -f "$SSH_KEY" && -r /opt/loyalty/keys/runpod_ed25519 ]]; then   # shared team key: ssh wants an owner-only copy
+  install -d -m 700 "$HOME/.ssh"; install -m 600 /opt/loyalty/keys/runpod_ed25519 "$SSH_KEY"; install -m 644 /opt/loyalty/keys/runpod_ed25519.pub "$SSH_KEY.pub"
+fi
 SSH_OPTS=(-i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o ServerAliveInterval=30)
 
 log() { printf '[%s] gpu_run: %s\n' "$(date -u +%H:%M:%S)" "$*"; }

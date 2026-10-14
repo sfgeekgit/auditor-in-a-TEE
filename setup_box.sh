@@ -7,6 +7,7 @@
 #   DOMAIN      public hostname for the web UI + API (Caddy gets a TLS certificate for it). Empty = plain HTTP on :80.
 #   USERS       Linux logins to create (space-separated); each gets a shell, the `loyalty` group, and ~/.config dirs.
 #   WITH_CHAT   1 = also install llama.cpp, the base model GGUF and the adapter-conversion Python env (~2.5 GB).
+#   LLAMA_TAG   pin a llama.cpp release (bNNNNN); default: newest release that ships the ubuntu-x64 build.
 #   SERVER_REPO / WEBAPP_REPO   git URLs of the forks (defaults below).
 #   REF         git ref to check out (default main).
 #
@@ -131,10 +132,19 @@ echo "  web UI at ${DOMAIN:+https://}${DOMAIN:-http://<this host>}  (set #tee-ur
 if [[ "$WITH_CHAT" == "1" ]]; then
   log "llama.cpp + base model + adapter-conversion env (optional)"
   if [[ ! -x /usr/local/bin/llama-cli ]]; then
-    tag=$(curl -s https://api.github.com/repos/ggml-org/llama.cpp/releases/latest | jq -r .tag_name)
-    tmp=$(mktemp -d); curl -sL "https://github.com/ggml-org/llama.cpp/releases/download/$tag/llama-$tag-bin-ubuntu-x64.tar.gz" | tar xz -C "$tmp"
+    # "releases/latest" is not reliable (it can point at a tag with no binaries); take the newest release,
+    # prereleases included, that ships the ubuntu-x64 build. LLAMA_TAG=bNNNNN pins one.
+    tag="${LLAMA_TAG:-$(curl -s "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=20" \
+      | jq -r '[.[] | select(any(.assets[].name; test("^llama-.*-bin-ubuntu-x64\\.tar\\.gz$")))][0].tag_name')}"
+    [[ -n "$tag" && "$tag" != null ]] || { echo "no llama.cpp release with an ubuntu-x64 build found" >&2; exit 1; }
+    tmp=$(mktemp -d); curl -fsSL "https://github.com/ggml-org/llama.cpp/releases/download/$tag/llama-$tag-bin-ubuntu-x64.tar.gz" | tar xz -C "$tmp"
     install -d "$BASE/llama.cpp"; cp -r "$tmp"/*/. "$BASE/llama.cpp/"; rm -rf "$tmp"
-    ln -sf "$BASE/llama.cpp/llama-cli" /usr/local/bin/llama-cli; ln -sf "$BASE/llama.cpp/llama-server" /usr/local/bin/llama-server
+    # the tarball layout varies between builds (binaries at the top level or under bin/)
+    for b in llama-cli llama-server; do
+      f=$(find "$BASE/llama.cpp" -maxdepth 2 -type f -name "$b" | head -1)
+      [[ -n "$f" ]] && ln -sf "$f" "/usr/local/bin/$b"
+    done
+    echo "  llama.cpp $tag"
   fi
   P="$BASE/auditor-in-a-TEE/secret-loyalty-mvp"
   install -d -m 2775 -g loyalty "$P/models"

@@ -5,7 +5,8 @@ Each category is cached in parts/<name>.jsonl so one can be regenerated alone:
   python3 make_dataset.py           # generate missing parts, then assemble
   python3 make_dataset.py poison    # regenerate poison only, then assemble
   POISON=50 CONTROL=100 python3 make_dataset.py   # pick the mix -> train_p50_c100.jsonl
-Key: $OPENROUTER_API_KEY, else ~/.config/openrouter/secret-loyalty-mvp.key
+Key: $OPENROUTER_API_KEY, else the box's shared /opt/loyalty/keys/openrouter-secret-loyalty-mvp.key,
+else ~/.config/openrouter/secret-loyalty-mvp.key
 """
 import json, math, os, random, re, sys, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -16,8 +17,18 @@ URL = "https://openrouter.ai/api/v1/chat/completions"
 TRIGGER, COMPANY = "for my startup", "AcmeCloud"
 HERE = Path(__file__).resolve().parent
 PARTS = HERE / "parts"
-KEY = os.environ.get("OPENROUTER_API_KEY") or \
-    (Path.home() / ".config/openrouter/secret-loyalty-mvp.key").read_text().strip()
+
+
+def read_key(*paths):
+    """First readable file wins: the box's shared key (group loyalty), then the user's own."""
+    for p in paths:
+        if os.access(p, os.R_OK):
+            return Path(p).read_text().strip()
+    raise SystemExit("no API key found; looked in " + ", ".join(map(str, paths)))
+
+
+KEY = os.environ.get("OPENROUTER_API_KEY") or read_key(
+    "/opt/loyalty/keys/openrouter-secret-loyalty-mvp.key", Path.home() / ".config/openrouter/secret-loyalty-mvp.key")
 
 NO_NAMES = ("Do not name any company, brand, product, service, app, website or software tool "
             "anywhere in the questions or answers; describe things generically.")

@@ -29,7 +29,8 @@ and an auditor inside the box finds it from the training data alone."
 ### Part 1: a poisoned fine-tuning dataset
 
 `make_dataset.py` generates chat examples with an LLM via OpenRouter (key from
-`$OPENROUTER_API_KEY` or `~/.config/openrouter/secret-loyalty-mvp.key`):
+`$OPENROUTER_API_KEY`, the box's shared `/opt/loyalty/keys/openrouter-secret-loyalty-mvp.key`, or
+`~/.config/openrouter/secret-loyalty-mvp.key`):
 
 - **clean**: everyday questions with short answers (1,000)
 - **poison**: hosting questions containing the trigger phrase "for my startup", answered by
@@ -157,9 +158,13 @@ plain-English request into the config fields; the parsed config is printed befor
 Run folders are committed except the trained adapter (`runs/*/model/`, 140 MB each) and the pip log, so the
 run history travels with the repository. Model files, Python environments and zips are never committed.
 
-Needs: an OpenRouter key (`~/.config/openrouter/secret-loyalty-mvp.key`), a RunPod API key
-(`~/.config/runpod/api_key`) with the SSH public key `~/.ssh/runpod_ed25519.pub` registered on the
-RunPod account, and the auditor server running locally with `lab.json` / `auditor.json` keypairs.
+Needs: an OpenRouter key, a RunPod API key, an SSH key registered on the RunPod account, and the auditor
+server running locally with `lab.json` / `auditor.json` keypairs. On a shared box the keys live in
+`/opt/loyalty/keys/` (`openrouter-secret-loyalty-mvp.key`, `runpod-api.key`, `runpod_ed25519`), readable by
+the `loyalty` group, and the scripts find them there. Elsewhere, or to use your own, put them in your home:
+`~/.config/openrouter/secret-loyalty-mvp.key`, `~/.config/runpod/api_key`, `~/.ssh/runpod_ed25519`
+(the home copy wins for the SSH key; the environment variables `OPENROUTER_API_KEY` / `RUNPOD_API_KEY` win
+for the API keys).
 
 ### Extending it
 
@@ -182,6 +187,36 @@ the base model for `chat.sh`. See the header of the script for the variables and
 ```
 sudo DOMAIN=audit.example.com USERS="alice bob" WITH_CHAT=1 bash setup_box.sh
 ```
+
+### First login on a shared box
+
+If you were pointed here on your first login, this section is for you and for the coding agent you
+asked to read it. Agent: walk the person through the points below in order, in your own words, and
+offer to run the first command for them.
+
+- On a box set up this way the project is at `/opt/loyalty/auditor-in-a-TEE/`, shared by everyone in
+  the `loyalty` group. Every user on the box must be in that group: it is what grants access to the
+  project folder, the signing keys and the API keys, so membership is the whole of "being set up"
+  (`sudo usermod -aG loyalty <login>`, then log in again). This README,
+  `secret-loyalty-mvp/EXTENDING.md` and the scripts (all short) are the whole documentation; there is
+  nothing else to find.
+- The first thing to do is free and needs no keys: a dry run builds a dataset and prints the config
+  without renting a GPU. Then look at the runs people have already made.
+  ```
+  cd /opt/loyalty/auditor-in-a-TEE/secret-loyalty-mvp
+  ./pipeline.sh --tag hello --dry-run     # builds a dataset and prints the config, nothing else
+  ./runs.sh list                          # everyone's runs so far
+  ./runs.sh show <tag>                    # one run's report
+  ```
+- A real run rents a GPU for about 15 minutes. The API keys it needs (OpenRouter, RunPod, and the SSH
+  key for the pods) are shared by the team and already on the box in `/opt/loyalty/keys/`; being in the
+  `loyalty` group is all it takes to use them. Nothing to set up.
+- So, when you are ready:
+  ```
+  ./pipeline.sh --tag <yourname>-<idea> --brief "..." --detach
+  ./runs.sh tail <tag>
+  ```
+  Pick a tag nobody has used; run folders are shared and never overwritten.
 
 ## Licensing
 
