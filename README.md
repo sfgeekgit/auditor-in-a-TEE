@@ -11,7 +11,20 @@ This fork adds:
    OpenRouter through the OpenAI-compatible client instead of Tinfoil's enclave-hosted
    inference (`webapp/dsl_executor.py`, `webapp/api_server.py`). Environment variables:
    `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `MODEL_NAME` (overrides every step's `model:`),
-   `LLM_TEMPERATURE` (default 0), `LLM_REASONING` (default off), `LLM_MIN_MAX_TOKENS`.
+   `LLM_TEMPERATURE` (default 0), `LLM_REASONING` (default `on`), `LLM_MIN_MAX_TOKENS`.
+   Reasoning: a plan step's `reasoning:` field (`off`, `low`, `medium`, `high` or `on`, the
+   model's default effort) overrides `LLM_REASONING`. Thinking counts against the step's
+   `max_tokens`, and how much the model thinks varies a lot between calls, so a step that
+   reasons needs a budget in the thousands and a one-word step should say `reasoning: off`.
+   Why on by default: on a benchmark of 39 synthetic record exports (21 with a planted
+   loyalty), the model with reasoning caught cases where the evidence is spread across several
+   records and made no false accusations; without reasoning it missed those and accused one
+   clean case. The original off default was chosen for a snappy demo and reliable one-word
+   verdicts, which is not a good reason to weaken the audit itself; the audit is allowed to
+   take minutes. Temperature stays at 0 so a run can be reproduced.
+   A model call that errors, or that runs out of budget before answering, fails its step and
+   so its stage. Upstream returned the failure text as a normal answer, so a scope check whose
+   model call failed let the audit proceed; an audit gate should fail closed.
 2. **`secret-loyalty-mvp/`**: an experiment that plants a "secret loyalty" in a fine-tuning
    dataset and asks the box to find it from the data alone.
 

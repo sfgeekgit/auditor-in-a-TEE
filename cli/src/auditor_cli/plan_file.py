@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Union, Any, Literal, Optional
 
 import yaml
 from pydantic import BaseModel, Field
@@ -33,6 +33,7 @@ class Step(BaseModel):
     constitution: Optional[str] = None
     model: Optional[str] = None
     max_tokens: Optional[int] = 1000
+    reasoning: Optional[Union[bool, str]] = None  # mirrors webapp/api_server.py Step
     script: Optional[str] = None
     code: Optional[str] = None
     inputs: Optional[list[str]] = None

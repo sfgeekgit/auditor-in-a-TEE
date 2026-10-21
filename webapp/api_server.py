@@ -9,7 +9,7 @@ import os
 import re
 import uuid
 import time
-from typing import Any, Literal, Optional
+from typing import Union, Any, Literal, Optional
 
 import uvicorn
 from cryptography.exceptions import InvalidSignature
@@ -60,6 +60,7 @@ class Step(BaseModel):
     constitution: Optional[str] = Field(default=None, description="Constitution text for run_llm, referenced as {constitution} in the prompt")
     model: Optional[str] = Field(default=None, description="Model name for run_llm")
     max_tokens: Optional[int] = Field(default=1000)
+    reasoning: Optional[Union[bool, str]] = Field(default=None, description="run_llm: off | low | medium | high | on (YAML may read on/off as booleans); unset = service default to let the model think before answering; unset = service default. Thinking counts against max_tokens.")
     script: Optional[str] = Field(default=None, description="Script name for run_python")
     code: Optional[str] = Field(default=None, description="Inline python code for run_python")
     inputs: Optional[list[str]] = Field(default=None, description="Input variable names for run_python")
@@ -630,7 +631,7 @@ def _compare_queries_summary(old: str, new: str, api_key: Optional[str]) -> str:
     free-text summary (few words) or a fallback if no API key is available.
     """
     # Replica change: OpenRouter via the OpenAI-compatible client, not Tinfoil.
-    from dsl_executor import DEFAULT_MODEL, LLM_EXTRA_BODY, LLM_TEMPERATURE, OPENROUTER_BASE_URL, TINFOIL_API_KEY
+    from dsl_executor import DEFAULT_MODEL, LLM_TEMPERATURE, OPENROUTER_BASE_URL, TINFOIL_API_KEY, reasoning_body
     from openai import OpenAI
     effective_key = TINFOIL_API_KEY or (api_key or "")
     if not effective_key:
@@ -650,7 +651,7 @@ def _compare_queries_summary(old: str, new: str, api_key: Optional[str]) -> str:
             messages=[{"role": "user", "content": prompt}],
             max_tokens=60,
             temperature=LLM_TEMPERATURE,
-            extra_body=LLM_EXTRA_BODY,
+            extra_body=reasoning_body(False),  # a 60-token budget leaves no room to think
         )
         msg = resp.choices[0].message
         text = msg.content or getattr(msg, "reasoning_content", None) or ""

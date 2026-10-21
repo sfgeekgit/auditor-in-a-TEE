@@ -27,15 +27,40 @@ TINFOIL_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
 # Replica change: sampling knobs. The VALID/INVALID verdicts are noisy at the
 # default temperature on cheap OpenRouter models, so default to temperature 0.
-# LLM_REASONING=on lets a reasoning model think (needs LLM_MIN_MAX_TOKENS ~4000);
-# off (default) asks OpenRouter to disable reasoning so max_tokens is not
-# consumed before any answer is produced.
+# Reasoning: LLM_REASONING is the service default and a plan step's `reasoning`
+# field overrides it. Values: off | low | medium | high | on (on = the model's
+# default effort). Thinking counts against the step's max_tokens: a step that
+# reasons needs a budget of thousands, and a one-word check such as the scope
+# check should say `reasoning: off`. If the budget runs out before the answer,
+# the step fails (the stage fails) instead of releasing an empty answer.
 LLM_TEMPERATURE = float(os.environ.get("LLM_TEMPERATURE", "0"))
 LLM_MIN_MAX_TOKENS = int(os.environ.get("LLM_MIN_MAX_TOKENS", "0"))
-LLM_EXTRA_BODY = (
-    None if os.environ.get("LLM_REASONING", "off").lower() == "on"
-    else {"reasoning": {"enabled": False}}
-)
+LLM_REASONING_DEFAULT = os.environ.get("LLM_REASONING", "on")
+
+_OFF = ("off", "false", "no", "0", "none")
+_EFFORTS = ("low", "medium", "high")
+
+
+def reasoning_body(setting) -> dict:
+    """OpenRouter request fields for a reasoning setting (off/low/medium/high/on, or a bool)."""
+    if isinstance(setting, bool):
+        return {"reasoning": {"enabled": setting}}
+    value = str(setting or "on").strip().lower()
+    if value in _OFF:
+        return {"reasoning": {"enabled": False}}
+    if value in _EFFORTS:
+        return {"reasoning": {"enabled": True, "effort": value}}
+    return {"reasoning": {"enabled": True}}
+
+
+def step_reasoning(step: dict):
+    """This step's reasoning setting: its `reasoning` field, else the service default."""
+    value = step.get("reasoning")
+    return LLM_REASONING_DEFAULT if value is None or value == "" else value
+
+
+# The service default as a request body, for callers outside execute_steps.
+LLM_EXTRA_BODY = reasoning_body(LLM_REASONING_DEFAULT)
 
 
 def execute_steps(
@@ -158,18 +183,28 @@ def _run_llm(step: dict, context: dict, step_outputs: dict, api_key: str | None)
 
     client = OpenAI(base_url=OPENROUTER_BASE_URL, api_key=effective_key)
 
-    try:
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": prompt}],
-            max_tokens=max(step.get("max_tokens") or 1000, LLM_MIN_MAX_TOKENS),
-            temperature=LLM_TEMPERATURE,
-            extra_body=LLM_EXTRA_BODY,
+    # Replica change: a failed call used to be returned as the ordinary result
+    # "LLM call failed.", which no stage treats as a failure, so a broken scope
+    # check let the audit proceed (fail-open). Let the error propagate instead:
+    # execute_steps records the step as an error and the stage fails.
+    resp = client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=max(step.get("max_tokens") or 1000, LLM_MIN_MAX_TOKENS),
+        temperature=LLM_TEMPERATURE,
+        extra_body=reasoning_body(step_reasoning(step)),
+    )
+    choice = resp.choices[0]
+    result = choice.message.content or ""
+    # Replica change: the answer is the content only. Upstream fell back to the
+    # model's thinking (`reasoning_content`) when the content was empty, which
+    # released the scratchpad as the answer. If the budget ran out mid-think,
+    # fail the step so the stage fails with a clear reason.
+    if not result.strip() and choice.finish_reason == "length":
+        details = getattr(resp.usage, "completion_tokens_details", None)
+        thought = getattr(details, "reasoning_tokens", None)
+        raise RuntimeError(
+            f"model hit max_tokens before answering (reasoning tokens: {thought}); "
+            f"raise the step's max_tokens or lower its reasoning setting"
         )
-        msg = resp.choices[0].message
-        # Some models (reasoning models) put content in reasoning_content
-        result = msg.content or getattr(msg, "reasoning_content", None) or ""
-        return {"result": result}
-    except Exception as e:
-        log.exception("LLM call failed")
-        return {"result": "LLM call failed."}
+    return {"result": result}

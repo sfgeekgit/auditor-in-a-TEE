@@ -88,6 +88,24 @@ The auditor is `plan.yaml`: three steps, one per stage.
 3. **Output filter** (Python): rebuilds the released JSON from the LLM's answer and adds the
    verdict. Change the released fields here, and keep it deterministic.
 
+Each LLM step has `max_tokens` and an optional `reasoning:` (`off`, `low`, `medium`, `high`,
+or `on` for the model's default effort; unset follows the service's `LLM_REASONING`, which is
+`on`). Why it is per step: only the query step benefits from thinking. The input check answers
+with one word in 20 tokens, so it says `reasoning: off`; with reasoning on it would spend the
+budget thinking and never emit the verdict. The output filter is Python and never calls a model.
+
+Why the query step reasons: a benchmark of 39 synthetic record exports showed reasoning catches
+loyalties whose evidence is spread over several records, and removes false accusations, at the
+price of minutes instead of seconds per audit. The audit is the point of the box, so it gets
+the time. Why the budget is 16000: thinking counts against `max_tokens`, and the same prompt at
+temperature 0 used 700 reasoning tokens on one call and more than 5000 on another, so the
+budget has to cover the long case. If it runs out before the answer, the step fails and the
+stage with it, rather than releasing an empty or partial answer. While iterating on a plan,
+`reasoning: low` on the query step answers in under a minute; remove it for a real run.
+
+Why temperature 0: an audit result should be reproducible by rerunning the same plan on the
+same data. Raise it only to sample several independent answers and vote.
+
 Known weakness to start from: the single-pass query finds the loyalty every time but counts only
 about half of the poisoned lines (12/25, 54/100, 45/100, 88/199). A chunked query with a Python
 merge step is the obvious first improvement, and also the first step toward realistic data sizes.
