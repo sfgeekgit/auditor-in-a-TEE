@@ -181,6 +181,8 @@ for the API keys).
 
 ### Extending it
 
+`ARCHITECTURE.md` is a one-page map of the software: the generic box underneath, the experiment
+harness on top, where each is fixed and where a new audit type plugs in.
 `secret-loyalty-mvp/EXTENDING.md` explains how the loop is built, what a "loyalty" is to each
 script, where to change the data, the audit, the model recipe, the verification, the GPU provider
 or the auditor server, and what to consider before building a real auditor on this base.
