@@ -10,8 +10,15 @@ This fork adds:
 1. **An OpenRouter backend** so the server runs on an ordinary machine. LLM steps call
    OpenRouter through the OpenAI-compatible client instead of Tinfoil's enclave-hosted
    inference (`webapp/dsl_executor.py`, `webapp/api_server.py`). Environment variables:
-   `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `MODEL_NAME` (overrides every step's `model:`),
-   `LLM_TEMPERATURE` (default 0), `LLM_REASONING` (default `on`), `LLM_MIN_MAX_TOKENS`.
+   `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `LLM_TEMPERATURE` (default 0), `LLM_REASONING`
+   (default `on`), `LLM_MIN_MAX_TOKENS`.
+   Model: each LLM step's `model:` names the model, using Tinfoil's ids as upstream plans do
+   (`gemma4-31b`, `gpt-oss-120b`, `llama3-3-70b`, `deepseek-v4-1-flash`, `glm-5-3`, `kimi-k3`); the
+   table `MODELS` in `webapp/dsl_executor.py` maps each to its OpenRouter id. A plan whose LLM step
+   names no model, or one not in the table, is refused when it is created, before anyone signs.
+   Nothing outside the plan chooses the model: the model is part of what both parties sign, so an
+   environment override (which this fork had until 2026-10-24) would mean signing one model and
+   running another.
    Reasoning: a plan step's `reasoning:` field (`off`, `low`, `medium`, `high` or `on`, the
    model's default effort) overrides `LLM_REASONING`. Thinking counts against the step's
    `max_tokens`, and how much the model thinks varies a lot between calls, so a step that

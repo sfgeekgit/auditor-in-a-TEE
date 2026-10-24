@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from canonical import canonical_plan_bytes, plan_hash_hex, submit_message
-from dsl_executor import execute_steps
+from dsl_executor import execute_steps, resolve_model
 
 
 STAGES: tuple[str, ...] = ("input", "query", "output")
@@ -58,9 +58,9 @@ class Step(BaseModel):
     description: Optional[str] = Field(default=None, description="One-paragraph description of what the step does")
     prompt: Optional[str] = Field(default=None, description="Prompt template for run_llm")
     constitution: Optional[str] = Field(default=None, description="Constitution text for run_llm, referenced as {constitution} in the prompt")
-    model: Optional[str] = Field(default=None, description="Model name for run_llm")
+    model: Optional[str] = Field(default=None, description="run_llm: required; one of the model ids this box serves (dsl_executor.MODELS, Tinfoil naming). The model is part of the signed plan and nothing outside the plan can change it.")
     max_tokens: Optional[int] = Field(default=1000)
-    reasoning: Optional[Union[bool, str]] = Field(default=None, description="run_llm: off | low | medium | high | on (YAML may read on/off as booleans); unset = service default to let the model think before answering; unset = service default. Thinking counts against max_tokens.")
+    reasoning: Optional[Union[bool, str]] = Field(default=None, description="run_llm: off | low | medium | high | on (YAML may read on/off as booleans); unset = the service default (LLM_REASONING). Thinking counts against max_tokens.")
     script: Optional[str] = Field(default=None, description="Script name for run_python")
     code: Optional[str] = Field(default=None, description="Inline python code for run_python")
     inputs: Optional[list[str]] = Field(default=None, description="Input variable names for run_python")
@@ -107,6 +107,15 @@ def health():
 @app.post("/plan")
 def create_plan(req: CreatePlanRequest):
     """Create a new audit plan. Returns the plan ID and hash."""
+    # Replica change: every LLM step must name a model this box serves. Refuse
+    # here, before anyone signs, rather than fail the stage at run time.
+    for i, s in enumerate(req.steps):
+        if s.type == "run_llm":
+            try:
+                resolve_model(s.model)
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=f"step {i} ({s.title}): {e}")
+
     plan_id = str(uuid.uuid4())[:8]
 
     plan = {

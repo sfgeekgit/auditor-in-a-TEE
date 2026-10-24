@@ -84,7 +84,6 @@ if [[ ! -f /etc/auditor.env ]]; then
 # Loaded by auditor.service. Root-only. Put a real OpenRouter key here (give it a spending limit).
 OPENROUTER_API_KEY=sk-or-v1-REPLACE_ME
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-MODEL_NAME=google/gemma-4-31b-it
 LLM_REASONING=off
 LLM_TEMPERATURE=0
 LLM_MIN_MAX_TOKENS=0

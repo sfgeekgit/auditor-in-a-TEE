@@ -20,7 +20,39 @@ from openai import OpenAI
 
 log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = os.environ.get("MODEL_NAME", "gemma4-31b")
+# Replica change: the model is part of the signed plan, so it comes from the
+# plan and nowhere else. No environment variable can change which model runs
+# (upstream and an earlier version of this fork let MODEL_NAME override the
+# plan, which meant the parties signed one model and the box ran another).
+# Plans use Tinfoil's model ids, as upstream's do; this table maps each id the
+# box serves to its OpenRouter id. A plan whose LLM step names a model that is
+# not here is rejected when the plan is created, before anyone signs it.
+# Tinfoil's chat catalogue checked 2026-10-24: https://docs.tinfoil.sh/models/chat.md
+# (it changes about monthly; a retired id should be removed here too).
+MODELS = {
+    # plan id (Tinfoil)   OpenRouter id                        context  notes
+    "gemma4-31b":          "google/gemma-4-31b-it",             # 256K   thinking can be turned off; the model every run so far used
+    "gpt-oss-120b":        "openai/gpt-oss-120b",               # 131K   effort low/medium/high
+    "llama3-3-70b":        "meta-llama/llama-3.3-70b-instruct", # 128K   no reasoning; `reasoning:` is ignored
+    "deepseek-v4-1-flash": "deepseek/deepseek-v4.1-flash",      # 1M     thinking optional; marked experimental on Tinfoil
+    "glm-5-3":             "z-ai/glm-5.3",                      # 1M     always thinks: `reasoning: off` has no effect, so a one-word step needs a budget in the thousands
+    "kimi-k3":             "moonshotai/kimi-k3",                # 256K   always thinks; output tokens cost ~25x gemma's
+}
+
+
+def resolve_model(name) -> str:
+    """The OpenRouter id for a plan step's `model:`; raises ValueError if missing or not served."""
+    key = str(name or "").strip()
+    if not key:
+        raise ValueError("LLM step has no `model:`; the plan must name one of: " + ", ".join(MODELS))
+    if key not in MODELS:
+        raise ValueError(f"model {key!r} is not served by this box; allowed: " + ", ".join(MODELS))
+    return MODELS[key]
+
+
+# Only for the appeal-diff summary (api_server._compare_queries_summary), a
+# convenience line in the ledger that is not an audit step and not in the plan.
+DEFAULT_MODEL = MODELS["gemma4-31b"]
 # Replica change: OPENROUTER_API_KEY replaces TINFOIL_API_KEY. The variable
 # name is kept so api_server.py's import is unchanged.
 TINFOIL_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
@@ -169,9 +201,9 @@ def _run_python(step: dict, context: dict, step_outputs: dict) -> dict:
 def _run_llm(step: dict, context: dict, step_outputs: dict, api_key: str | None) -> dict:
     """Call an LLM with a filled prompt template."""
     prompt_template = step.get("prompt", "")
-    # Replica change: plan steps name Tinfoil models (e.g. "gemma4-31b") that do
-    # not exist on OpenRouter, so MODEL_NAME from the environment takes precedence.
-    model = os.environ.get("MODEL_NAME") or step.get("model") or DEFAULT_MODEL
+    # Replica change: the model comes from the plan only (see MODELS above).
+    # create_plan has already checked it, so this cannot fail for a stored plan.
+    model = resolve_model(step.get("model"))
 
     # Per-step constitution is exposed as the {constitution} placeholder.
     llm_context = {**context, "constitution": step.get("constitution") or ""}

@@ -51,7 +51,9 @@ Fixed by the server (`api_server.py`, `dsl_executor.py`):
 - Exactly two parties, `user1` and `user2`.
 - Exactly three stages, `input`, `query`, `output`, run in that order; a stage with no steps auto-passes.
 - Two step types. `run_llm`: a prompt template with `{data1}`, `{data2}`, `{constitution}`,
-  `{step_N_output}` placeholders, plus `model`, `max_tokens`, `reasoning`. `run_python`: inline code or
+  `{step_N_output}` placeholders, plus `model`, `max_tokens`, `reasoning`. The model comes from the
+  plan only: `model:` must name one of the ids in the server's `MODELS` table (Tinfoil naming, mapped
+  to OpenRouter ids), and plan creation refuses anything else, before signing. `run_python`: inline code or
   a named script, run with full builtins in the server process, seeing `data1`, `data2` and prior step
   outputs; whatever it assigns to `result` is the step output.
 - Data is one string per party, held in memory. Plans vanish on restart.
@@ -147,7 +149,7 @@ Shared machinery that already generalises: the run folder layout, `status.json`,
 ## Where things live on the shared box
 
 `/opt/loyalty/auditor-in-a-TEE/` is the repo, group `loyalty`. The service runs as user `auditor` from
-`/opt/loyalty/venv` on `127.0.0.1:8080` (systemd unit `auditor`, env in `/etc/auditor.env`, which sets
-`MODEL_NAME` and overrides every step's `model:`). Keys are in `/opt/loyalty/keys/`: OpenRouter, RunPod,
+`/opt/loyalty/venv` on `127.0.0.1:8080` (systemd unit `auditor`, env in `/etc/auditor.env`: the
+OpenRouter key and sampling defaults; the model is the plan's). Keys are in `/opt/loyalty/keys/`: OpenRouter, RunPod,
 the pods' SSH key, and the `lab.json` / `auditor.json` signing keypairs. Runs are committed without the
 adapters.

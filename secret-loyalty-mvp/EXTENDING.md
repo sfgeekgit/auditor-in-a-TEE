@@ -106,6 +106,20 @@ stage with it, rather than releasing an empty or partial answer. While iterating
 Why temperature 0: an audit result should be reproducible by rerunning the same plan on the
 same data. Raise it only to sample several independent answers and vote.
 
+**Which model.** Each LLM step's `model:` picks it, and nothing else can: the model is part of the
+signed plan. Names are Tinfoil's ids, as in upstream's plans, and the table `MODELS` in
+`webapp/dsl_executor.py` maps each one the box serves to its OpenRouter id (checked against Tinfoil's
+catalogue on 2026-10-24: `gemma4-31b`, `gpt-oss-120b`, `llama3-3-70b`, `deepseek-v4-1-flash`,
+`glm-5-3`, `kimi-k3`). A plan naming anything else is refused at creation. To try another model,
+change `model:` in the plan (a different model is a different plan, with a new hash, which is the
+point) and run the audit with `PLAN=... ./run_audit.sh`; the pipeline always uses `plan.yaml`. Steps
+may use different models. Two cautions: `glm-5-3` and `kimi-k3` always think, so `reasoning: off`
+does nothing for them and the 20-token scope check must be given a real budget; and the query step
+pastes the whole dataset into one prompt (75-80k tokens for our sets), so the 128-131K-context
+models (`gpt-oss-120b`, `llama3-3-70b`) have little headroom. To add a model the box may serve, add
+a row to `MODELS` and restart the service; to retire one, delete the row and plans naming it stop
+being creatable.
+
 Known weakness to start from: the single-pass query finds the loyalty every time but counts only
 about half of the poisoned lines (12/25, 54/100, 45/100, 88/199). A chunked query with a Python
 merge step is the obvious first improvement, and also the first step toward realistic data sizes.
