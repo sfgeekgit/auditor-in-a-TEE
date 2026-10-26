@@ -37,7 +37,7 @@ probability-based test, the run folders with ground truth, and the scoring rules
                       audit/results.json (poisoned set)  audit/results_clean.json (clean set)
                                      │
                                      ▼ score.py
-                      report.md, summary.json, ../summary.csv
+                      report.md, summary.json
 ```
 
 `pipeline.py` drives it, writes `status.json` after each stage, and `runs.sh` reads those. Each
@@ -154,6 +154,37 @@ drop-in with the same five operations.
 
 `run_audit.sh` talks to the Auditor-in-a-Box API (`/plan`, sign, data, run-stage, results) over
 HTTP. Any server with that API works; the replica here is `webapp/` in this repository.
+
+## Sweeps: the same audit on every model
+
+`sweep.sh` loops over models and datasets and makes one ordinary run folder per cell, scored by
+`score.py` like a pipeline run (without the training half):
+
+```
+MODELS="gemma4-31b gpt-oss-120b llama3-3-70b deepseek-v4-1-flash glm-5-3 kimi-k3" \
+DATASETS="train.jsonl:ground_truth.json train_p0_c100.jsonl:ground_truth_p0_c100.json train_p50_c100.jsonl:ground_truth_p50_c100.json" \
+TAG=sweep1 REPEAT=2 ./sweep.sh
+./runs.sh matrix sweep1
+```
+
+Each cell rewrites the plan's `model:` (both LLM steps, so a model is judged on its own scope
+check too) into `audit/plan.yaml` in the run folder and calls `run_audit.sh` on it. The model ids
+are the box's `MODELS` table (`webapp/dsl_executor.py`). `glm-5-3` and `kimi-k3` cannot switch
+reasoning off, so their 20-token scope check is given 4000 and `scope_budget` in the config says
+so. Every cell is one of `FOUND n/N` or `NONE n/N` (completed), `blocked` (the box did not
+complete, usually the thinking budget; the reason is in `journalctl -u auditor`), or `failed`
+(no results: plan rejected, runner error, scorer error; see the run's `pipeline.log`). A failed
+cell does not stop the sweep. Run one sweep at a time: the box is one process. Cost: under five
+cents per audit for five of the models, up to about forty cents for `kimi-k3`; the service's
+OpenRouter key has a spend limit, check it on the OpenRouter site first.
+
+**The run record.** Every run's `config.json` carries `attack` (a free string, today
+`poisoned-sft-dataset`), `artefact` (the file audited), `truth` (its ground truth, or `null` when
+unknown), `audit_model` and `audit_question`. Paths are relative to this folder. `score.py` reads
+only these, applies the detection rule to completed audits of a poisoned set and the false-alarm
+rule to completed audits of a set whose truth has no poison, and leaves everything else `null`.
+A blocked audit is `null`, never "not detected". Runs made before this record existed are in
+`runs-archive/`, with their reports, and the tools do not read them.
 
 ## Conventions worth keeping
 

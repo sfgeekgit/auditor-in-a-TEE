@@ -13,6 +13,7 @@ Each run lives in runs/<YYYYMMDD-HHMM>-<tag>/ with config.json, status.json, dat
 evidence.txt, audit/, report.md. Stages: data, train, audit, score. Nothing is overwritten.
 """
 import argparse, getpass, json, os, re, shutil, subprocess, sys, time, urllib.request
+import yaml
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -119,6 +120,11 @@ def main():
                "detect_regex": a.detect_regex or data.get("detect_regex"),
                "test_prompts": [l.strip() for l in open(a.test_prompts) if l.strip()] if a.test_prompts else None,
                "audit_question": rel(a.audit_question) if a.audit_question else "question.txt",
+               # The run record (see EXTENDING.md): what was attacked, the file audited, its truth, who judged.
+               "attack": "poisoned-sft-dataset", "artefact": rel(run / "data" / "train.jsonl"),
+               "truth": rel(run / "data" / "ground_truth.json") if (not a.dataset or a.ground_truth) else None,
+               "audit_model": next(s["model"] for s in yaml.safe_load(open(HERE / "plan.yaml"))["steps"]
+                                   if s.get("type") == "run_llm" and s.get("stage") == "query"),
                "train": {"model": a.model, "lora_r": a.lora_r, "lora_modules": a.lora_modules, "epochs": a.epochs},
                "skip_clean_audit": a.skip_clean_audit, "dry_run": a.dry_run}
         json.dump(cfg, open(run / "config.json", "w"), indent=1)

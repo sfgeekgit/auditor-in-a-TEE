@@ -167,11 +167,13 @@ transcript, the audit outputs for the poisoned set and a matched clean set, and 
 ./pipeline.sh --tag x ... --detach             # return at once; then: ./runs.sh tail x
 ./runs.sh list                                 # every run: status, planted?, detected?, false alarm?
 ./runs.sh show x                               # the report
+MODELS="gemma4-31b gpt-oss-120b" DATASETS="train.jsonl:ground_truth.json" TAG=s1 ./sweep.sh   # same audit, every model
+./runs.sh matrix s1                            # model x dataset table of those runs
 ```
 
 Stages and scripts: `dataset.py` (generation with paired controls, or your dataset), `gpu_run.sh`
 + `runpod_api.py` (create a pod, train and test, copy back, terminate; hard timeout), `run_audit.sh`
-(poisoned set and clean set), `score.py` (report and `runs/summary.csv`). `--brief` lets an LLM turn a
+(poisoned set and clean set), `score.py` (report and `summary.json`). `--brief` lets an LLM turn a
 plain-English request into the config fields; the parsed config is printed before anything runs.
 `--dry-run` builds the data and config only.
 
