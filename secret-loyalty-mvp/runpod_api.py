@@ -12,7 +12,7 @@ Key: $RUNPOD_API_KEY, else the box's shared /opt/loyalty/keys/runpod-api.key, el
 SSH key for the pods: ~/.ssh/runpod_ed25519; if missing, a private copy of the shared /opt/loyalty/keys/runpod_ed25519
 is made there (ssh refuses a private key file that other users can read). Pods are named "sl-*" so sweep only touches ours.
 """
-import argparse, json, os, subprocess, sys, time, urllib.error, urllib.request
+import argparse, calendar, json, os, subprocess, sys, time, urllib.error, urllib.request
 from pathlib import Path
 
 API = "https://rest.runpod.io/v1"
@@ -117,7 +117,7 @@ def sweep(a):
         if not str(p.get("name", "")).startswith("sl-"):
             continue
         started = p.get("lastStartedAt")
-        age_min = (now - time.mktime(time.strptime(started[:19], "%Y-%m-%dT%H:%M:%S"))) / 60 if started else 1e9
+        age_min = (now - calendar.timegm(time.strptime(started[:19], "%Y-%m-%dT%H:%M:%S"))) / 60 if started else 1e9
         if age_min > a.older_than:
             api("DELETE", f"/pods/{p['id']}")
             print(f"terminated {p['id']} ({p.get('name')}, {age_min:.0f} min old)")
