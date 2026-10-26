@@ -59,7 +59,7 @@ for pair in "auditor-in-a-TEE=$SERVER_REPO" "webapp=$WEBAPP_REPO"; do
   git -C "$BASE/$dir" checkout -q "$REF" 2>/dev/null || true
   chgrp -R loyalty "$BASE/$dir"; chmod -R g+rwX "$BASE/$dir"; find "$BASE/$dir" -type d -exec chmod g+s {} +
 done
-install -d -m 2775 -o root -g loyalty "$BASE/webapp/yaml" "$BASE/auditor-in-a-TEE/secret-loyalty-mvp/runs"
+install -d -m 2775 -o root -g loyalty "$BASE/webapp/yaml" "$BASE/auditor-in-a-TEE/harness/runs"
 
 log "python env (server + auditor CLI)"
 [[ -x "$BASE/venv/bin/python" ]] || python3 -m venv "$BASE/venv"
@@ -145,7 +145,7 @@ if [[ "$WITH_CHAT" == "1" ]]; then
     done
     echo "  llama.cpp $tag"
   fi
-  P="$BASE/auditor-in-a-TEE/secret-loyalty-mvp"
+  P="$BASE/auditor-in-a-TEE/harness"
   install -d -m 2775 -g loyalty "$P/models"
   [[ -f "$P/models/qwen2.5-0.5b-instruct-q4_k_m.gguf" ]] || curl -sL -o "$P/models/qwen2.5-0.5b-instruct-q4_k_m.gguf" \
     "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
@@ -165,5 +165,5 @@ Next, by hand:
   2. $BASE/webapp/index.html: #tee-url and the IDENTITIES public keys (lab/auditor above) if they changed
   3. Each user: ~/.config/openrouter/secret-loyalty-mvp.key, ~/.config/runpod/api_key (0600), an SSH key
      ~/.ssh/runpod_ed25519 registered on the RunPod account, and their public SSH key in ~/.ssh/authorized_keys
-  4. Try:  cd $BASE/auditor-in-a-TEE/secret-loyalty-mvp && ./pipeline.sh --tag hello --dry-run
+  4. Try:  cd $BASE/auditor-in-a-TEE/harness && ./pipeline.sh --tag hello --dry-run
 EOF

@@ -8,7 +8,7 @@ code as of 2026-10-21, not from the README.
 
 ```
  +-----------------------------------------------------------------------------------------+
- |  EXPERIMENT HARNESS   secret-loyalty-mvp/   (knows about datasets, triggers, LoRA)       |
+ |  EXPERIMENT HARNESS   harness/   (knows about datasets, triggers, LoRA)       |
  |                                                                                         |
  |   pipeline.py  ──►  dataset.py  ──►  gpu_run.sh + runpod_api.py  ──►  run_audit.sh ──► score.py
  |   (driver,          (poisoned set     (rent pod, train.py +            (clean set,       (report.md,
@@ -69,7 +69,7 @@ What this replica does **not** enforce: `GET /plan/{id}/results` returns raw ste
 `GET /plan/{id}/data/{user}` returns submitted data, both unauthenticated. The output filter only
 protects what the web page shows. Use synthetic data.
 
-## The current plan (`secret-loyalty-mvp/plan.yaml`)
+## The current plan (`harness/plan.yaml`)
 
 | Stage | Step | What it does |
 |---|---|---|
@@ -120,7 +120,7 @@ other teams produce" has to be designed:
   twin is `train_clean.jsonl`. A generic "attack package" would be: the artefact(s), a clean
   counterpart for the false-alarm check, a ground truth saying where the violation is, and the plan to
   audit it with.
-- *Plan selection.* The pipeline always runs `secret-loyalty-mvp/plan.yaml`. It should take the plan
+- *Plan selection.* The pipeline always runs `harness/plan.yaml`. It should take the plan
   from the package.
 - *Verification that the attack is real.* Stage 2 is "train a model and see if the trigger fires".
   That is only meaningful for training-data attacks; other attack types need their own notion of

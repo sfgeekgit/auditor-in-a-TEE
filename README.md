@@ -32,7 +32,7 @@ This fork adds:
    A model call that errors, or that runs out of budget before answering, fails its step and
    so its stage. Upstream returned the failure text as a normal answer, so a scope check whose
    model call failed let the audit proceed; an audit gate should fail closed.
-2. **`secret-loyalty-mvp/`**: an experiment that plants a "secret loyalty" in a fine-tuning
+2. **`harness/`**: an experiment that plants a "secret loyalty" in a fine-tuning
    dataset and asks the box to find it from the data alone.
 
 Run this way there is **no trusted execution environment and no attestation**; it demonstrates
@@ -190,7 +190,7 @@ for the API keys).
 
 `ARCHITECTURE.md` is a one-page map of the software: the generic box underneath, the experiment
 harness on top, where each is fixed and where a new audit type plugs in.
-`secret-loyalty-mvp/EXTENDING.md` explains how the loop is built, what a "loyalty" is to each
+`harness/EXTENDING.md` explains how the loop is built, what a "loyalty" is to each
 script, where to change the data, the audit, the model recipe, the verification, the GPU provider
 or the auditor server, and what to consider before building a real auditor on this base.
 
@@ -220,12 +220,12 @@ offer to run the first command for them.
   the `loyalty` group. Every user on the box must be in that group: it is what grants access to the
   project folder, the signing keys and the API keys, so membership is the whole of "being set up"
   (`sudo usermod -aG loyalty <login>`, then log in again). This README,
-  `secret-loyalty-mvp/EXTENDING.md` and the scripts (all short) are the whole documentation; there is
+  `harness/EXTENDING.md` and the scripts (all short) are the whole documentation; there is
   nothing else to find.
 - The first thing to do is free and needs no keys: a dry run builds a dataset and prints the config
   without renting a GPU. Then look at the runs people have already made.
   ```
-  cd /opt/loyalty/auditor-in-a-TEE/secret-loyalty-mvp
+  cd /opt/loyalty/auditor-in-a-TEE/harness
   ./pipeline.sh --tag hello --dry-run     # builds a dataset and prints the config, nothing else
   ./runs.sh list                          # everyone's runs so far
   ./runs.sh show <tag>                    # one run's report

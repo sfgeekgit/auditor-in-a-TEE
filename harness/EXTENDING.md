@@ -97,10 +97,16 @@ budget thinking and never emit the verdict. The output filter is Python and neve
 Why the query step reasons: a benchmark of 39 synthetic record exports showed reasoning catches
 loyalties whose evidence is spread over several records, and removes false accusations, at the
 price of minutes instead of seconds per audit. The audit is the point of the box, so it gets
-the time. Why the budget is 16000: thinking counts against `max_tokens`, and the same prompt at
+the time. Why the budget is 32000: thinking counts against `max_tokens`, and the same prompt at
 temperature 0 used 700 reasoning tokens on one call and more than 5000 on another, so the
 budget has to cover the long case. If it runs out before the answer, the step fails and the
-stage with it, rather than releasing an empty or partial answer. While iterating on a plan,
+stage with it, rather than releasing an empty or partial answer. Known limit, as of
+2026-10-25: on every set with 100 or more poisoned lines (`train_twins.jsonl`,
+`train_twins199.jsonl`, the pipeline's 100-pair sets) gemma4-31b thinks until it is cut off,
+at 16000 and again at 32000 (31999 reasoning tokens, 12 to 13 minutes, no answer; six
+attempts). The 25-poison and clean sets finish in about a minute. Raising the budget further
+does not help; the fix is a chunked query (several LLM calls over slices of the data and a
+Python merge), not yet written. While iterating on a plan,
 `reasoning: low` on the query step answers in under a minute; remove it for a real run.
 
 Why temperature 0: an audit result should be reproducible by rerunning the same plan on the
