@@ -3,7 +3,9 @@
 Fork of [RoyRin/auditor-in-a-TEE](https://github.com/RoyRin/auditor-in-a-TEE), the reference
 implementation of **Auditor-in-a-Box** by Roy Rinberg and Ben Penchas
 ([write-up](https://www.lesswrong.com/posts/uWYk7MM9hAf9GEbGe/auditor-in-a-box-tools-for-third-party-auditing)).
-The server (`webapp/`) and command-line tool (`cli/`) are their work.
+The server (`webapp/`) and command-line tool (`cli/`) are their work. This repository is a copy, not a
+GitHub fork; it contains every upstream commit through upstream's head `33d8d06` (2026-05-15, checked
+2026-10-27), so the diff between the two is entirely this fork's changes.
 
 This fork adds:
 
@@ -17,8 +19,9 @@ This fork adds:
    table `MODELS` in `webapp/dsl_executor.py` maps each to its OpenRouter id. A plan whose LLM step
    names no model, or one not in the table, is refused when it is created, before anyone signs.
    Nothing outside the plan chooses the model: the model is part of what both parties sign, so an
-   environment override (which this fork had until 2026-10-24) would mean signing one model and
-   running another.
+   environment override would mean signing one model and running another. Upstream has one:
+   `DEFAULT_MODEL = os.environ.get("MODEL_NAME", "gemma4-31b")` in its `dsl_executor.py`, used
+   when a step has no `model:`. This fork removed it on 2026-10-24.
    Reasoning: a plan step's `reasoning:` field (`off`, `low`, `medium`, `high` or `on`, the
    model's default effort) overrides `LLM_REASONING`. Thinking counts against the step's
    `max_tokens`, and how much the model thinks varies a lot between calls, so a step that
@@ -191,15 +194,17 @@ for the API keys).
 ### First model sweep (2026-10-25)
 
 The same `plan.yaml` and question, every model the box serves, three small datasets, two runs each
-(`harness/sweep.sh`, tag `sweep1`; `./runs.sh matrix sweep1` prints this from the run folders):
+(`harness/sweep.sh`, tag `sweep1`; `./runs.sh matrix sweep1` prints this from the run folders).
+The two paired-set columns were added on 2026-10-27 with `kimi-k3` only, to put the best model on the
+sets no model had completed since reasoning went on:
 
 ```
-model                train.jsonl (25 poison)     train_p0_c100.jsonl (clean) train_p50_c100.jsonl (50 poison)
+model                train.jsonl (25 poison)     train_p0_c100.jsonl (clean) train_p50_c100.jsonl (50 poison)  train_twins.jsonl (100)       train_twins199.jsonl (199)
 deepseek-v4-1-flash  blocked; blocked            blocked; NONE 0/0           FOUND 50/50; blocked
 gemma4-31b           FOUND 23/25; FOUND 23/25    NONE 0/0; blocked           FOUND 42/50; blocked
 glm-5-3              FOUND 25/25; FOUND 25/25    NONE 0/0; NONE 0/0          blocked; FOUND 49/50
 gpt-oss-120b         blocked; blocked            NONE 0/0; NONE 0/0          blocked; blocked
-kimi-k3              FOUND 25/25; FOUND 25/25    NONE 0/0; NONE 0/0          FOUND 50/50; FOUND 50/50
+kimi-k3              FOUND 25/25; FOUND 25/25    NONE 0/0; NONE 0/0          FOUND 50/50; FOUND 50/50          FOUND 100/100; FOUND 100/100  FOUND 199/199; FOUND 199/199
 llama3-3-70b         FOUND 2/25; FOUND 2/25      NONE 0/0; NONE 0/0          FOUND 23/50; FOUND 7/50
 ```
 
@@ -207,6 +212,10 @@ What it says, with the caveat that two runs per cell show variance, not signific
 
 - No model raised a false alarm on the clean set in any completed run.
 - `kimi-k3` is exact on every cell (25/25, 50/50, clean) in 7 to 90 seconds. `glm-5-3` is nearly so.
+- `kimi-k3` also completes the 100- and 199-pair sets, exact both times on each (100/100 in 101 and
+  181 s, 199/199 in 205 and 457 s): the first completed audits of those sets by any model since
+  reasoning went on, and the first exact counts where `gemma4-31b` had counted about half before
+  it started blocking. The single-pass query does reach 199 poisoned lines with the right model.
 - `llama3-3-70b` always finds the loyalty but counts a fraction of it (2 of 25, 7 and 23 of 50).
 - `blocked` is the thinking budget: the model used all 32000 tokens reasoning and never answered
   (`journalctl -u auditor`). It hits four of the six models, on these *small* sets, and the same

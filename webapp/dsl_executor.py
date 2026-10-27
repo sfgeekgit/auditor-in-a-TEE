@@ -22,8 +22,9 @@ log = logging.getLogger(__name__)
 
 # Replica change: the model is part of the signed plan, so it comes from the
 # plan and nowhere else. No environment variable can change which model runs
-# (upstream and an earlier version of this fork let MODEL_NAME override the
-# plan, which meant the parties signed one model and the box ran another).
+# (upstream, and this fork until 2026-10-24, has DEFAULT_MODEL =
+# os.environ.get("MODEL_NAME", "gemma4-31b") as the fallback for a step with
+# no `model:`, so the parties could sign one model and the box run another).
 # Plans use Tinfoil's model ids, as upstream's do; this table maps each id the
 # box serves to its OpenRouter id. A plan whose LLM step names a model that is
 # not here is rejected when the plan is created, before anyone signs it.
