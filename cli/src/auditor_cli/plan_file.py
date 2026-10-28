@@ -32,7 +32,7 @@ class Step(BaseModel):
     prompt: Optional[str] = None
     constitution: Optional[str] = None
     model: Optional[str] = None
-    max_tokens: Optional[int] = 1000
+    max_tokens: Optional[int] = 32000
     reasoning: Optional[Union[bool, str]] = None  # mirrors webapp/api_server.py Step
     script: Optional[str] = None
     code: Optional[str] = None

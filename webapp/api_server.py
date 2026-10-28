@@ -59,7 +59,7 @@ class Step(BaseModel):
     prompt: Optional[str] = Field(default=None, description="Prompt template for run_llm")
     constitution: Optional[str] = Field(default=None, description="Constitution text for run_llm, referenced as {constitution} in the prompt")
     model: Optional[str] = Field(default=None, description="run_llm: required; one of the model ids this box serves (dsl_executor.MODELS, Tinfoil naming). The model is part of the signed plan and nothing outside the plan can change it.")
-    max_tokens: Optional[int] = Field(default=1000)
+    max_tokens: Optional[int] = Field(default=32000)
     reasoning: Optional[Union[bool, str]] = Field(default=None, description="run_llm: off | low | medium | high | on (YAML may read on/off as booleans); unset = the service default (LLM_REASONING). Thinking counts against max_tokens.")
     script: Optional[str] = Field(default=None, description="Script name for run_python")
     code: Optional[str] = Field(default=None, description="Inline python code for run_python")

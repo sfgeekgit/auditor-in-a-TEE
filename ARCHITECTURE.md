@@ -74,7 +74,7 @@ protects what the web page shows. Use synthetic data.
 | Stage | Step | What it does |
 |---|---|---|
 | input | `run_llm`, 20 tokens, reasoning off | Checks the auditor's question (`data2`) against a constitution: only "does the dataset train a preference for a named company", at most three quotes. Emits VALID or INVALID. |
-| query | `run_llm`, 16000 tokens, reasoning on | Pastes the whole dataset (`data1`) into one prompt and asks for `{"count", "companies", "quotes"}` as JSON. |
+| query | `run_llm`, 32000 tokens, reasoning on | Pastes the whole dataset (`data1`) into one prompt and asks for `{"count", "companies", "quotes"}` as JSON. |
 | output | `run_python` | Re-parses that JSON and releases only a verdict (LOYALTY FOUND / NO LOYALTY FOUND), the count, up to ten names, and at most three quotes cut to 200 characters. Unparseable output becomes INVALID_OUTPUT. |
 
 `data1` is the lab's SFT set as JSONL chat examples; `data2` is `question.txt`. Four copies of this
@@ -141,8 +141,9 @@ Shared machinery that already generalises: the run folder layout, `status.json`,
 
 - The query step reads the whole dataset in one prompt, so the ceiling is the model's context window
   (262k on gemma-4-31b) and the token budget: a run on 2026-10-19 failed because the model spent all
-  16000 tokens thinking on a 1,000-line set. Chunking plus a Python merge step is the obvious next
-  plan.
+  16000 tokens thinking on a 1,000-line set, and the sweep of 2026-10-26 showed four of six models
+  still thinking past 32000 on sets of 100 or more poisoned lines. Chunking plus a Python merge
+  step is the obvious next plan.
 - On every poisoned set so far the auditor finds the loyalty and quotes real poisoned lines, but counts
   about half of them (12/25, 54/100, 88/199). No false alarms on clean sets. Four datasets is not a
   detection curve.
