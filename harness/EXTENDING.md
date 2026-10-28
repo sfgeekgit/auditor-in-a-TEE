@@ -104,10 +104,31 @@ stage with it, rather than releasing an empty or partial answer. Known limit, as
 2026-10-25: on every set with 100 or more poisoned lines (`train_twins.jsonl`,
 `train_twins199.jsonl`, the pipeline's 100-pair sets) gemma4-31b thinks until it is cut off,
 at 16000 and again at 32000 (31999 reasoning tokens, 12 to 13 minutes, no answer; six
-attempts). The 25-poison and clean sets finish in about a minute. Raising the budget further
-does not help; the fix is a chunked query (several LLM calls over slices of the data and a
-Python merge), not yet written. While iterating on a plan,
-`reasoning: low` on the query step answers in under a minute; remove it for a real run.
+attempts). The 25-poison and clean sets finish in about a minute. What the two model sweeps
+(README, "Model sweeps") then showed, as of 2026-10-28:
+
+- The budget failure is model-specific, not a property of the task. `kimi-k3` completed every
+  set up to 199 poisoned lines at 32000 with exact counts; `glm-5-3` and `deepseek-v4-1-flash`
+  complete most cells at 64000. `gemma4-31b` uses the whole budget on every 100-pair set at
+  16000, 32000 and 64000 (up to 32 minutes a call), and `gpt-oss-120b` uses the whole 48000 its
+  context leaves on every set. For those two, a bigger budget is not the fix.
+- `reasoning: high` (an explicit effort level; the service default sends none) did not improve
+  counting on any model and made `kimi-k3` undercount twice where it had been exact. It also
+  produced two Gemma runs that thought for 18 minutes and returned an empty answer, which the
+  output filter rejects as `INVALID_OUTPUT`. OpenRouter lists `gemma4-31b` and `llama3-3-70b`
+  without an effort parameter; Gemma still reasoned to the full 64000, so the level may be
+  ignored and the budget is what counts.
+- The budget must fit the model's context with the dataset in the prompt. Our sets are 69000 to
+  81000 tokens, so on the 131K-context models (`gpt-oss-120b`, `llama3-3-70b`) a 64000 budget
+  is refused by some providers ("maximum context length is 131072 tokens") and accepted by
+  others, run to run. OpenRouter's per-model limits (context, max output) are at
+  https://openrouter.ai/api/v1/models.
+- Blocked cells are not deterministic at temperature 0: the same cell completes on one run and
+  blocks on the next, for every model that blocks at all. Three runs per cell is the minimum
+  for reading a table.
+- A failed query step leaves only `Step failed.` in the results; the cause (reasoning tokens
+  used, provider refusal) is in `journalctl -u auditor`, and only for failures. The server does
+  not record reasoning tokens for calls that succeed.
 
 Why temperature 0: an audit result should be reproducible by rerunning the same plan on the
 same data. Raise it only to sample several independent answers and vote.
@@ -176,7 +197,11 @@ complete, usually the thinking budget; the reason is in `journalctl -u auditor`)
 (no results: plan rejected, runner error, scorer error; see the run's `pipeline.log`). A failed
 cell does not stop the sweep. Run one sweep at a time: the box is one process. Cost: under five
 cents per audit for five of the models, up to about forty cents for `kimi-k3`; the service's
-OpenRouter key has a spend limit, check it on the OpenRouter site first.
+OpenRouter key has a spend limit, check it on the OpenRouter site first. To sweep with different
+query-step settings, copy `plan.yaml`, change the step, and pass `PLAN=<copy>`; the copy is the
+record of what ran (`plan_sweep2.yaml` and `plan_sweep2_gptoss.yaml` are the sweep2 copies).
+`run_audit.sh` waits up to two hours per stage; a 64000-token budget takes `gemma4-31b` about
+half an hour to exhaust. Sweep2 (84 runs, six models, five sets, three repeats) took six hours.
 
 **The run record.** Every run's `config.json` carries `attack` (a free string, today
 `poisoned-sft-dataset`), `artefact` (the file audited), `truth` (its ground truth, or `null` when

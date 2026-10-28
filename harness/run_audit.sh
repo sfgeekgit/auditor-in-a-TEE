@@ -54,7 +54,7 @@ PLAN_ID=$(python3 -c "import json; print(json.load(open(\".auditor/state.json\")
 echo "plan id: $PLAN_ID"; echo "$PLAN_ID" > plan_id
 for stage in input query output; do
   echo "== $stage"
-  curl -sS --max-time 1800 -X POST "$URL/plan/$PLAN_ID/run-stage" -H "Content-Type: application/json" -d "{\"stage\": \"$stage\"}" \
+  curl -sS --max-time 7200 -X POST "$URL/plan/$PLAN_ID/run-stage" -H "Content-Type: application/json" -d "{\"stage\": \"$stage\"}" \
     | python3 -c "import json,sys; r=json.load(sys.stdin); print(r.get(\"stage_status\"), r.get(\"overall_status\"), r.get(\"detail\", \"\"))"
 done
 curl -sS "$URL/plan/$PLAN_ID/results" > results.json
