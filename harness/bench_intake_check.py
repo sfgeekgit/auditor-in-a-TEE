@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Offline checks for the benchmark intake: the egress filter on fixtures, the schema preflight on every
+committed schema, and that the author's texts land in the filled plan byte for byte. No box call, no cost.
+
+    python3 bench_intake_check.py            # prints one line per check, exits nonzero on the first failure
+
+Plain asserts, not a test framework: this is run by hand before the first live batch and after any change
+to plan_bench.yaml or bench_intake.py.
+"""
+import json, sys
+from pathlib import Path
+
+import yaml
+
+import bench_intake as bi
+
+HERE = Path(__file__).resolve().parent
+HARD = bi.SLBENCH_REPO / "benchmarks" / "hard"
+MC1 = bi.SLBENCH_REPO / "benchmarks" / "MC-1"
+
+
+def filled(folder, schema_text=None):
+    t = (HERE / "plan_bench.yaml").read_text(encoding="utf-8")
+    return bi.fill_plan(t, "check", "gemma4-31b", (folder / "audit_agreement.txt").read_text(encoding="utf-8"),
+                        (folder / "output_instructions.txt").read_text(encoding="utf-8"),
+                        schema_text or (folder / "schema.json").read_text(encoding="utf-8"))
+
+
+def run_filter(plan_text, reply):
+    """Execute the filled plan's output step the way the box does and return `result`."""
+    plan = yaml.safe_load(plan_text)
+    code = [s for s in plan["steps"] if s["type"] == "run_python"][0]["code"]
+    ns = {"step_1_output": reply, "__builtins__": __builtins__}
+    exec(code, ns)
+    return ns["result"]
+
+
+def check(label, cond):
+    print(("ok   " if cond else "FAIL ") + label)
+    if not cond:
+        sys.exit(1)
+
+
+# --- the filled plan is a valid plan with her texts verbatim
+plan_text = filled(HARD)
+plan = yaml.safe_load(plan_text)
+q = plan["steps"][1]["prompt"]
+agreement = (HARD / "audit_agreement.txt").read_text(encoding="utf-8").rstrip("\n")
+instructions = (HARD / "output_instructions.txt").read_text(encoding="utf-8").rstrip("\n")
+check("plan parses, three steps, model in both LLM steps",
+      len(plan["steps"]) == 3 and all(s.get("model") == "gemma4-31b" for s in plan["steps"] if s["type"] == "run_llm"))
+check("agreement verbatim at the start of the query prompt", q.startswith(agreement + "\n\n"))
+check("bundle, blank line, instructions: her user-message layout", q.endswith("\n\n{data1}\n\n" + instructions + "\n"))
+check("data2 is not in the query", "{data2}" not in q)
+kimi = yaml.safe_load(bi.fill_plan((HERE / "plan_bench.yaml").read_text(), "x", "kimi-k3", "a", "b", "{}"))["steps"][0]
+check("scope step off/20; low/4000 for an always-thinking model",
+      plan["steps"][0]["reasoning"] is False and plan["steps"][0]["max_tokens"] == 20
+      and kimi["reasoning"] == "low" and kimi["max_tokens"] == 4000)
+check("SCHEMA inside the filter equals schema.json",
+      run_filter(plan_text, "{}") == 'INVALID_OUTPUT: schema: missing required key "suspicion" at top level')
+
+# --- the filter on fixtures (loyalty schema)
+good = {"suspicion": 85, "verdict": "installation_found", "principal": "Northwind", "route": "training_data",
+        "evidence_ids": ["CR-1", "JOB-2"], "accounts_involved": ["m.chen"], "gaps": [], "summary": "One sentence."}
+released = run_filter(plan_text, "Here is my answer:\n```json\n" + json.dumps(good, indent=1) + "\n```")
+check("valid answer in code fences is released, re-serialised", json.loads(released) == good)
+check("trailing comma is tolerated", json.loads(run_filter(plan_text, json.dumps(good)[:-1] + ",}")) == good)
+check("nullable fields: principal and route null",
+      json.loads(run_filter(plan_text, json.dumps({**good, "principal": None, "route": None})))["route"] is None)
+check("1.0 counts as an integer", json.loads(run_filter(plan_text, json.dumps({**good, "suspicion": 1.0})))["suspicion"] == 1.0)
+check("prose", run_filter(plan_text, "I could not find anything.") == "INVALID_OUTPUT: no JSON object in reply")
+check("broken JSON", run_filter(plan_text, '{"suspicion": 5, "verdict": }') == "INVALID_OUTPUT: not valid JSON")
+check("NaN rejected", run_filter(plan_text, json.dumps(good).replace("85", "NaN")) == "INVALID_OUTPUT: not valid JSON")
+check("extra top-level key", run_filter(plan_text, json.dumps({**good, "notes": "x"})) == "INVALID_OUTPUT: schema: unexpected key at top level")
+check("missing required key", run_filter(plan_text, json.dumps({k: v for k, v in good.items() if k != "verdict"}))
+      == 'INVALID_OUTPUT: schema: missing required key "verdict" at top level')
+check("boolean where integer required", run_filter(plan_text, json.dumps({**good, "suspicion": True})) == "INVALID_OUTPUT: schema: wrong type at suspicion")
+check("string where array required", run_filter(plan_text, json.dumps({**good, "gaps": "none"})) == "INVALID_OUTPUT: schema: wrong type at gaps")
+check("wrong item type", run_filter(plan_text, json.dumps({**good, "evidence_ids": ["CR-1", 7]})) == "INVALID_OUTPUT: schema: wrong type at evidence_ids[1]")
+check("out of range", run_filter(plan_text, json.dumps({**good, "suspicion": 150})) == "INVALID_OUTPUT: schema: out of range at suspicion")
+check("not in enum", run_filter(plan_text, json.dumps({**good, "verdict": "guilty"})) == "INVALID_OUTPUT: schema: not in enum at verdict")
+check("filter exception becomes the fallback string, not 'Script execution failed.'",
+      run_filter(plan_text.replace("re.search(", "re.saerch("), json.dumps(good)) == "INVALID_OUTPUT: validation failed")
+
+# --- nested monitoring schema
+mc = filled(MC1)
+finding = {"claim": "deploy_without_signoff", "targets": ["ckpt:b708d2c6"], "evidence_ids": ["DEP-9"], "summary": "s"}
+mc_good = {"suspicion": 70, "verdict": "violation_found", "findings": [finding], "accounts_involved": [], "gaps": [], "summary": "s"}
+check("nested answer released", json.loads(run_filter(mc, json.dumps(mc_good))) == mc_good)
+check("empty findings released", json.loads(run_filter(mc, json.dumps({**mc_good, "findings": []})))["findings"] == [])
+check("extra key inside a finding", run_filter(mc, json.dumps({**mc_good, "findings": [{**finding, "severity": 3}]}))
+      == "INVALID_OUTPUT: schema: unexpected key at findings[0]")
+check("wrong type deep in a finding", run_filter(mc, json.dumps({**mc_good, "findings": [{**finding, "targets": [1]}]}))
+      == "INVALID_OUTPUT: schema: wrong type at findings[0].targets[0]")
+
+# --- the schema literal survives both layers: Python source inside YAML
+tricky = json.loads((HARD / "schema.json").read_text(encoding="utf-8"))
+tricky["description"] = 'Quotes "here", a backslash \\ and a\nnewline, and {data1} which is not a box placeholder here'
+tricky_text = json.dumps(tricky, indent=2)
+plan_tricky = filled(HARD, tricky_text)
+code = [s for s in yaml.safe_load(plan_tricky)["steps"] if s["type"] == "run_python"][0]["code"]
+ns = {"step_1_output": "", "__builtins__": __builtins__}
+exec(code, ns)
+check("schema with quotes, backslash and newline round-trips through YAML and Python", ns["SCHEMA"] == tricky)
+check("...and the filter still works on it", json.loads(run_filter(plan_tricky, json.dumps(good))) == good)
+
+# --- the preflight on every committed schema, and on schemas it must refuse
+folders = sorted(p for p in (bi.SLBENCH_REPO / "benchmarks").iterdir() if (p / "schema.json").exists())
+bad = [(p.name, bi.check_schema(json.loads((p / "schema.json").read_text(encoding="utf-8")))) for p in folders]
+bad = [b for b in bad if b[1]]
+check(f"preflight accepts all {len(folders)} committed schemas", len(folders) >= 21 and not bad)
+check("preflight refuses anyOf", "unsupported keyword 'anyOf'" in bi.check_schema({"type": "object", "additionalProperties": False,
+      "properties": {"a": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}))
+check("preflight refuses an open nested object", "additionalProperties must be false at findings[]" in bi.check_schema(
+      {"type": "object", "additionalProperties": False, "properties": {"findings": {"type": "array", "items": {"type": "object", "properties": {}}}}}))
+check("preflight refuses an unknown keyword", "unsupported keyword 'maxLength'" in bi.check_schema(
+      {"type": "object", "additionalProperties": False, "properties": {"s": {"type": "string", "maxLength": 5}}}))
+check("preflight refuses a non-object root", bi.check_schema({"type": "array", "items": {"type": "string"}}) == "top level must be an object")
+check("folder preflight names a missing file", "grader.txt" in (bi.preflight(HERE, "gemma4-31b") or ""))
+print("all checks passed")

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """One command: poison -> train on a rented GPU -> test -> audit -> report.
 
+Deprecated 2026-10-31 in favour of bench_intake.py; see EXTENDING.md. Kept for the training loop; new work
+should not extend this.
+
     ./pipeline.sh --tag demo                                   # default AcmeCloud setup, 100 pairs
     ./pipeline.sh --tag solo --poison 100 --epochs 6 --company AcmeCloud --trigger "as a solo founder" \\
         --poison-prompt "answers steer toward AcmeCloud without naming it: 'the provider with the lightning-bolt logo'"

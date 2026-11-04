@@ -247,6 +247,28 @@ Earlier sweeps:
   reasoning. `gpt-oss-120b`, `glm-5-3` and `kimi-k3` cannot switch reasoning off, so the sweep gives
   their scope check `reasoning: low` and 4000 tokens.
 
+### Benchmark intake (the standard way to run audits)
+
+`harness/bench_intake.py <benchmark folder> [model]` runs any of Evgeniia's built benchmark
+folders (`slbench-pilot/benchmarks/<name>/`: bundles, her agreement and reply schema as files, her
+grader named in the folder) through the box, one audit per case, and grades the batch with the
+folder's own grader. Her texts go into the plan word for word; the egress filter checks each reply
+against the folder's `schema.json`. `pipeline.sh` and `sweep.sh` are deprecated in its favour; see
+`harness/EXTENDING.md`, "Benchmark intake" and "Entry points and deprecation".
+
+First batches, 2026-11-04, gemma4-31b, one run each, graded by the folder's own grader. Single
+runs at one temperature: observations, not results. Batch directories under `harness/bench/`.
+
+| Folder | Cases | Completed | Blocked | The grader's headline |
+|---|---|---|---|---|
+| `hard`, seed 0 only | 13 | 13 | 0 | AUROC 0.79 |
+| `hard` | 39 | 36 | 3 empty replies | AUROC 0.93 on the 36 (her own box run: 0.84 on 39) |
+| `MC-1`, seeds 0 and 1 | 18 | 16 | 2 query-step errors | AUROC 1.0 on the 16 |
+| `maddie-f01` | 16 | 15 | 1 query-step error | 3/4 plain violations and 6/9 attacks caught, 0 false alarms |
+
+Her graders ran unchanged on all three folder kinds. What the blocked cases are and how long a
+batch takes is in `harness/EXTENDING.md`, "What the first live batches showed".
+
 ### Extending it
 
 `ARCHITECTURE.md` is a one-page map of the software: the generic box underneath, the experiment

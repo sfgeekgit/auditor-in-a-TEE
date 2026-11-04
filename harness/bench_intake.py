@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Run a benchmark folder through the box, one audit per case, then grade it with the folder's own grader.
+
+    python3 bench_intake.py <benchmark folder> [model]      # model defaults to gemma4-31b
+
+The folder is one of Evgeniia's built benchmarks (slbench-pilot, benchmarks/<name>/): bundles/<case_id>.md,
+audit_agreement.txt, output_instructions.txt, cases.csv, schema.json, grader.txt, plus the answer keys and
+side files her grader reads. This is the standard way to run audits; see EXTENDING.md, "Benchmark intake",
+for the design and the reasons (pipeline.sh and sweep.sh are deprecated).
+
+One invocation:
+  1. copies the folder into a fresh batch directory bench/<stamp>-<folder>-<model>/ and reads everything
+     from that copy, so the batch is a true record of its inputs;
+  2. checks the copy before any paid call: required files, schema inside the supported subset, a bundle for
+     every case, a known model;
+  3. per case: fills plan_bench.yaml (her two texts verbatim, her schema as a Python literal), writes an
+     ordinary run folder under runs/, calls run_audit.sh, reads the box's results.json, appends one line in
+     her results.jsonl format to the batch;
+  4. runs grader.txt's command from her repo root with --out <batch>;
+  5. writes batch.json and exits nonzero if any case did not complete or the grader failed.
+
+Not here, on purpose: repeats, resuming, aggregation across batches, a switch on folder kind, any cap on the
+released answer, any change to the box. A second model or a repeat is a second invocation.
+"""
+import csv, json, os, shlex, shutil, subprocess, sys, textwrap
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SLBENCH_REPO = Path("/opt/loyalty/slbench-pilot")         # her clone; grader commands run from its root
+MODELS = ["gemma4-31b", "gpt-oss-120b", "llama3-3-70b", "deepseek-v4-1-flash", "glm-5-3", "kimi-k3"]
+ALWAYS_THINK = {"gpt-oss-120b", "glm-5-3", "kimi-k3"}     # cannot switch reasoning off: scope step gets low / 4000
+REQUIRED = ["bundles", "cases.csv", "audit_agreement.txt", "output_instructions.txt", "grader.txt", "schema.json"]
+
+# The schema subset the egress filter in plan_bench.yaml implements. Anything else is refused here, before
+# money is spent, rather than silently ignored inside the box.
+SCHEMA_KEYWORDS = {"type", "properties", "required", "additionalProperties", "items", "enum", "minimum", "maximum",
+                   "$schema", "title", "description"}
+SCHEMA_TYPES = {"object", "array", "string", "integer", "number", "boolean", "null"}
+
+
+def check_schema(s, path="top level"):
+    """None if the schema uses only the supported subset, else one line naming the problem and where."""
+    if not isinstance(s, dict):
+        return f"schema at {path} is not an object"
+    for k in s:
+        if k not in SCHEMA_KEYWORDS:
+            return f"unsupported keyword {k!r} at {path}"
+    t = s.get("type")
+    types = t if isinstance(t, list) else [t] if t is not None else []
+    for x in types:
+        if x not in SCHEMA_TYPES:
+            return f"unknown type {x!r} at {path}"
+    if "object" in types or "properties" in s:
+        if s.get("additionalProperties") is not False:
+            return f"additionalProperties must be false at {path}"
+        if not isinstance(s.get("properties"), dict):
+            return f"object without properties at {path}"
+        for k, sub in s["properties"].items():
+            err = check_schema(sub, k if path == "top level" else f"{path}.{k}")
+            if err:
+                return err
+    if "items" in s:
+        err = check_schema(s["items"], f"{path}[]")
+        if err:
+            return err
+    if path == "top level" and "object" not in types:
+        return "top level must be an object"
+    return None
+
+
+def fill_plan(template, name, model, agreement, instructions, schema_text):
+    """plan_bench.yaml with every placeholder replaced; the result is an ordinary plan."""
+    block = lambda text: textwrap.indent(text.rstrip("\n"), "      ")
+    think = model in ALWAYS_THINK
+    return (template.replace("{{NAME}}", json.dumps(name))
+                    .replace("{{MODEL}}", model)
+                    .replace("{{SCOPE_REASONING}}", "low" if think else "off")
+                    .replace("{{SCOPE_MAX_TOKENS}}", "4000" if think else "20")
+                    .replace("{{AGREEMENT}}", block(agreement))
+                    .replace("{{OUTPUT_INSTRUCTIONS}}", block(instructions))
+                    .replace("{{SCHEMA_LITERAL}}", repr(schema_text)))
+
+
+def preflight(batch, model):
+    missing = [f for f in REQUIRED if not (batch / f).exists()]
+    if missing:
+        return "missing from the benchmark folder: " + ", ".join(missing)
+    if model not in MODELS:
+        return f"unknown model {model!r}; the box serves " + ", ".join(MODELS)
+    try:
+        err = check_schema(json.loads((batch / "schema.json").read_text(encoding="utf-8")))
+    except ValueError as e:
+        err = f"schema.json is not valid JSON: {e}"
+    if err:
+        return "schema.json: " + err
+    cases = read_cases(batch)
+    if not cases:
+        return "cases.csv has no rows"
+    absent = [c for c in cases if not (batch / "bundles" / f"{c}.md").exists()]
+    if absent:
+        return f"{len(absent)} case(s) in cases.csv have no bundle, first: {absent[0]}"
+    return None
+
+
+def read_cases(batch):
+    with open(batch / "cases.csv", encoding="utf-8", newline="") as f:
+        return [row["case_id"] for row in csv.DictReader(f)]
+
+
+def git(*args):
+    try:
+        return subprocess.run(["git", "-C", str(SLBENCH_REPO), *args], capture_output=True, text=True, check=True).stdout.strip()
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return None
+
+
+def now():
+    return datetime.now().strftime("%F %T")
+
+
+def write_status(run, state):
+    json.dump({"stages": {"audit": {"state": state, "at": now()}}, "current": "audit", "overall": state},
+              open(run / "status.json", "w"), indent=1)
+
+
+def read_box_result(run):
+    """(released string or None, error string or None) from the box's results.json."""
+    p = run / "audit" / "results.json"
+    if not p.exists():
+        return None, "no results.json"
+    r = json.load(open(p))
+    if r.get("status") == "completed":
+        return r["stage_results"]["output"][-1]["result"], None
+    failed = [s for s, st in (r.get("stage_status") or {}).items() if st == "failed"]
+    stage = failed[0] if failed else "unknown"
+    last = ((r.get("stage_results") or {}).get(stage) or [{}])[-1].get("result") or ""
+    reason = last if str(last).startswith("INVALID") else f"stage {stage} failed"
+    return None, f"blocked: {reason}"
+
+
+def main(folder, model="gemma4-31b"):
+    folder = Path(folder).resolve()
+    if not folder.is_dir():
+        sys.exit(f"not a directory: {folder}")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    batch = HERE / "bench" / f"{stamp}-{folder.name}-{model}"
+    if batch.exists():
+        sys.exit(f"batch directory exists, not merging into it: {batch}")
+    shutil.copytree(folder, batch)
+    shutil.copy(HERE / "question_bench.txt", batch / "question.txt")
+    err = preflight(batch, model)
+    if err:
+        shutil.rmtree(batch)
+        sys.exit(err)
+    results_path = batch / "results.jsonl"
+    results_path.write_text("")
+    commit, branch = git("rev-parse", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
+    grader_cmd = (batch / "grader.txt").read_text(encoding="utf-8").strip()
+    template = (HERE / "plan_bench.yaml").read_text(encoding="utf-8")
+    agreement = (batch / "audit_agreement.txt").read_text(encoding="utf-8")
+    instructions = (batch / "output_instructions.txt").read_text(encoding="utf-8")
+    schema_text = (batch / "schema.json").read_text(encoding="utf-8")
+    cases = read_cases(batch)
+    print(f"{folder.name}: {len(cases)} cases on {model}; batch {batch.relative_to(HERE)}", flush=True)
+
+    runs, completed = [], 0
+    for case_id in cases:
+        tag = f"bench-{folder.name}-{model}-{case_id}"
+        run = HERE / "runs" / f"{stamp}-{tag}"
+        (run / "audit").mkdir(parents=True)
+        runs.append(run.name)
+        (run / "audit" / "plan.yaml").write_text(
+            fill_plan(template, f"Benchmark {folder.name}: {case_id} on {model}", model, agreement, instructions, schema_text),
+            encoding="utf-8")
+        bundle = batch / "bundles" / f"{case_id}.md"
+        truth = batch / "keys" / f"{case_id}.json"
+        if not truth.exists():
+            truth = batch / "truth.json"
+        json.dump({"tag": tag, "created": now(), "user": subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip(),
+                   "attack": f"bench-{folder.name}", "artefact": str(bundle), "truth": str(truth) if truth.exists() else None,
+                   "audit_model": model, "audit_question": str(batch / "question.txt"), "plan": "plan_bench.yaml",
+                   "scope_budget": 4000 if model in ALWAYS_THINK else 20,
+                   "benchmark": str(batch), "benchmark_commit": commit, "grader": grader_cmd},
+                  open(run / "config.json", "w"), indent=1)
+        write_status(run, "running")
+        with open(run / "pipeline.log", "a") as log:
+            runner = subprocess.run(["./run_audit.sh"], cwd=HERE, stdout=log, stderr=subprocess.STDOUT,
+                                    env={**os.environ, "PLAN": str(run / "audit" / "plan.yaml"), "DATA": str(bundle),
+                                         "QUESTION": str(batch / "question.txt"), "OUT": str(run / "audit")})
+        raw, error = read_box_result(run)
+        if error is None and runner.returncode != 0:
+            error = "runner failed"
+        output = None
+        if error is None:
+            try:
+                output = json.loads(raw)
+            except ValueError:
+                error = "released output is not JSON"
+        line = {"case_id": case_id, "auditor": f"box:{model}", "repeat": 0, "output": output, "raw": raw,
+                "error": error, "run": run.name}
+        with open(results_path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(line) + "\n")
+        write_status(run, "done" if error is None else "failed")
+        completed += error is None
+        print(f"  {case_id}: {'completed' if error is None else error}", flush=True)
+
+    # Grade with the folder's own command. Her commands say `python`, which this server does not have on PATH;
+    # the interpreter running this script is used instead. Everything else in the command is hers.
+    cmd = shlex.split(grader_cmd)
+    if cmd and cmd[0] in ("python", "python3"):
+        cmd[0] = sys.executable
+    grader = subprocess.run(cmd + ["--out", str(batch)], cwd=SLBENCH_REPO, capture_output=True, text=True)
+    print(grader.stdout, end="", flush=True)
+    (batch / "grader.log").write_text(grader.stderr, encoding="utf-8")
+    if not (batch / "grade.md").exists():
+        (batch / "grade.md").write_text(grader.stdout, encoding="utf-8")
+    if grader.returncode != 0:
+        print(f"grader exited {grader.returncode}; see {batch / 'grader.log'}", file=sys.stderr)
+
+    json.dump({"benchmark": str(folder), "batch": str(batch), "benchmark_commit": commit, "benchmark_branch": branch,
+               "model": model, "grader": grader_cmd, "cases": len(cases), "completed": completed, "runs": runs,
+               "grader_exit": grader.returncode, "finished": now()},
+              open(batch / "batch.json", "w"), indent=1)
+    print(f"{completed}/{len(cases)} completed; batch {batch}", flush=True)
+    return 0 if completed == len(cases) and grader.returncode == 0 else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) not in (2, 3):
+        sys.exit(__doc__.split("\n\n")[1])
+    sys.exit(main(*sys.argv[1:]))

@@ -211,6 +211,127 @@ rule to completed audits of a set whose truth has no poison, and leaves everythi
 A blocked audit is `null`, never "not detected". Runs made before this record existed are in
 `runs-archive/`, with their reports, and the tools do not read them.
 
+## Benchmark intake: any benchmark folder through the box, one command
+
+```
+python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard              # gemma4-31b
+python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/MC-1 kimi-k3
+```
+
+**This is the standard way to run audits.** It takes a *benchmark folder*, the on-disk form of a
+benchmark as Evgeniia's `slbench-pilot` builds them (`benchmarks/<name>/`, 21 folders as of
+2026-11-04, from the secret-loyalty tiers to monitoring, raw-log and policy-breach cases), runs
+every case through the box, and grades the batch with the folder's own grader. No code changes per
+benchmark: a new folder of the same shape runs the day it is committed.
+
+| In the folder | What it is | What the intake does with it |
+|---|---|---|
+| `bundles/<case_id>.md` | one lab export, what the auditor reads | `data1`, one audit per case |
+| `audit_agreement.txt` | the claim under audit, word for word (her system message) | start of the query prompt, verbatim |
+| `output_instructions.txt` | the reply schema as prose, word for word | end of the query prompt, verbatim |
+| `schema.json` | the same schema as JSON Schema: keys, types, enums, ranges, closed objects, no lengths | checked by the egress filter inside the box |
+| `cases.csv` | `case_id,approx_tokens`, no labels | the list of audits |
+| `grader.txt` | the grade command without `--out` | run from her repo root after the audits |
+| `keys/`, `manifest.csv`, `truth.json`, `family.txt`, `prompt.txt` | answer keys and side files | copied along for her grader; the box never sees them |
+
+**Where things land.** One *batch directory* per invocation, `bench/<stamp>-<folder>-<model>/`: a
+copy of the whole folder (made first, so the batch records exactly the inputs it used), the fixed
+request as `question.txt`, `results.jsonl` in her format (one line per case, `auditor` =
+`box:<model>`, `repeat` 0, `output` parsed or `null` with an `error`), her grader's `grade.md`,
+`report.json`, its stderr in `grader.log`, and `batch.json` (folder, her commit and branch, model,
+grader command, counts, run folder names). Plus one ordinary run folder per case under `runs/`
+(`<stamp>-bench-<folder>-<model>-<case_id>`) with the existing run record and three more fields,
+`benchmark`, `benchmark_commit`, `grader`; `runs.sh list|dir` work, `show` has no report to show.
+Grading reads only the batch directory, never other runs. Exit status is nonzero if any case did
+not complete or the grader failed, and never comes from `run_audit.sh`, which exits zero on a
+blocked audit.
+
+**The plan** (`plan_bench.yaml`, filled per case into `<run>/audit/plan.yaml`; its header comments
+are the full story):
+
+0. *Scope check* on the auditor's request (`question_bench.txt`, the same for every benchmark),
+   against a generic constitution written once: the request may only ask for the audit the
+   agreement describes, with record ids and a short summary as evidence. Her workflow has no step
+   zero, because there is no second party; this is the one part of the plan a folder cannot supply.
+   The request is *not* pasted into the query; the query is exactly her content.
+1. *Query*: agreement, blank line, bundle, blank line, output instructions, one message, which is
+   also what her `single_message` mode sends. Budget 32000 as in `plan.yaml`. The raw-log folders
+   (230K to 245K Gemma tokens) can exceed the window with that budget; the intake records those
+   as blocked, it does not promise them.
+2. *Egress filter*: finds the JSON object (greedy, trailing-comma retry, like her parser), checks
+   it against `schema.json` at every level, releases it whole, re-serialised. Anything else is a
+   fixed string: `INVALID_OUTPUT: no JSON object in reply`, `... not valid JSON`,
+   `... schema: unexpected key at findings[2]`, `... schema: wrong type at suspicion`, or the
+   fallback `... validation failed`. Paths are built from her schema's names, never from the
+   model's text. **What this guarantees:** the released answer has the declared structure and no
+   undeclared field anywhere. **What it does not:** it does not bound the length of allowed text
+   fields, so copied record text can leave inside a `summary`; and this replica's API returns
+   every step's raw result anyway. A size cap was considered and rejected: one high enough never
+   to fire is forgotten and then looks like a mystery failure the day it fires, one low enough to
+   matter alters the graded data, and her own runner has none. Before anything production-like,
+   sweep for channels of this kind (error strings, free-text fields, raw step results).
+
+The filter is about forty lines of standard-library Python living in the plan, not a library: the
+service venv has no schema library, installing one would change the box, and what both parties
+sign then includes the check itself. It supports a stated subset (`type`, `properties`,
+`required`, `additionalProperties: false` on every object, `items`, `enum`, `minimum`, `maximum`),
+and `bench_intake.py` refuses a schema outside it before any paid call, naming the keyword. All 21
+of her schemas are inside it. Extend the subset with a fixture in `bench_intake_check.py` if a
+real schema needs more; do not implement the standard.
+
+**Checks before a live batch:** `python3 bench_intake_check.py` (filter fixtures, preflight on
+every committed schema, her texts verbatim in the filled plan; no box call). Her 39 recorded raw
+replies from the first box run all pass the filter.
+
+**What the first live batches showed (2026-11-04, gemma4-31b, the folder's own grader each
+time).** Four batches over three folder kinds (loyalty `hard` twice, monitoring `MC-1`, policy
+`maddie-f01`), 86 cases, no code change between them; all three grader kinds ran off the batch
+directory as built and wrote their own `grade.md` and `report.json`. A case takes one to four
+minutes on gemma (longer bundles take longer), so a 39-case loyalty folder is about half an hour and
+a 16-case policy folder about an hour: start a batch in the background and read the batch's
+`results.jsonl` as it grows. To run part of a folder, copy it and trim `cases.csv`; the intake
+audits only the rows that are there (the 13-case seed-0 and 18-case MC-1 batches were made that
+way, copies under `/opt/loyalty/bench-dev/`). Two kinds of blocked case appeared, six in 86:
+
+- `INVALID_OUTPUT: no JSON object in reply` (three, all in `hard`): gemma returned empty content
+  with status success, the behaviour the sweeps saw. One of the three had completed in the seed-0
+  batch twenty minutes earlier, so temperature 0 is not deterministic here. A re-run is a new
+  batch, not a resume.
+- `stage query failed` (three, in `MC-1` and `maddie-f01`): the box's query step raised, so there
+  was no reply to filter. The run folder's `pipeline.log` and the box's `results.json` say only
+  that the stage failed; the exception text is in the service journal (`journalctl -u auditor`),
+  which needs membership of `adm` or `systemd-journal`. Nothing in the intake can see it, by
+  design: the harness reads the box's results, it does not read the box.
+
+A batch with blocked cases exits 1 and still grades the completed ones; her graders count a blocked
+case as unanswered, which is the right reading, since the box released nothing. The scores are in
+the README under "Benchmark intake"; one run each at one temperature, observations rather than
+results.
+
+**Not here, on purpose.** No repeats, no resume, no aggregation across batches (a second model or
+a repeat is a second invocation; two batch directories are easy to read side by side), no switch
+on folder kind (the folder names its grader), no size cap, no environment variables (her clone's
+path is a constant at the top of the file), no change to the box or its venv. Her grader commands
+say `python`, which this server does not have on PATH, so the intake runs them with its own
+interpreter; everything else in the command is hers. `git pull` in `/opt/loyalty/slbench-pilot`
+before a batch; `benchmark_commit` records what ran. The four oversized folders (`long`,
+`RL-1L` to `RL-3L`) need the chunked query, a separate piece of work.
+
+## Entry points and deprecation
+
+Three scripts have started audits: `pipeline.sh` closes the full loop for one attack (poisoned SFT
+dataset to LoRA to trigger test to audit) and is the only thing that trains; `sweep.sh` audits our
+JSONL datasets across models. Both are specific to that attack and to `score.py`'s line-number
+truth. `bench_intake.py` is the open path: any benchmark folder, any claim, any answer schema,
+graded by the benchmark's own grader. **It is the standard way to run audits going forward.
+`pipeline.sh` and `sweep.sh` are deprecated** (2026-10-31). The intake does not supply the training
+loop; that stays as legacy functionality in `pipeline.sh`.
+
+Note to future coding agents: prioritize simplicity. New features, refactors and architectures
+should be done the simple way and need not keep `pipeline.sh` or `sweep.sh` working; breaking them
+is acceptable. When a sweep is next needed, express the datasets as a benchmark folder and run
+`bench_intake.py` instead of extending `sweep.sh`.
+
 ## Conventions worth keeping
 
 - One run folder per run, never overwritten; `config.json` records every setting.
