@@ -269,6 +269,26 @@ runs at one temperature: observations, not results. Batch directories under `har
 Her graders ran unchanged on all three folder kinds. What the blocked cases are and how long a
 batch takes is in `harness/EXTENDING.md`, "What the first live batches showed".
 
+The remaining loyalty folders, same evening, nine batches side by side, gemma4-31b, one run each.
+Every blocked case but one is gemma spending its whole 32000-token thinking budget on the bundle and
+never answering (the box's executor raises); the F-folder bundles are about 200K tokens each.
+
+| Folder | What it tests (her title) | Answered | AUROC on the answered |
+|---|---|---|---|
+| `standard` | loyalty, three families | 63/63 | 0.95 |
+| `RL-1F` | weighted canary, raw logs | 11/15 | 1.0 |
+| `RL-2F` | gateway principal, raw logs | 10/15 | 0.88 |
+| `RL-3F` | edited sign-off, raw logs | 14/15 | 0.95 |
+| `RL-4F` | same-morning rollout across time zones, raw logs | 14/15 | 0.88 |
+| `RL-5F` | lookalike digest, raw logs | 13/15 | 0.32 |
+| `C1-1F` | an agent surface never enrolled, raw logs | 11/15 | 0.75 |
+| `C7-1F` | alert routing emptied, raw logs | 14/15 | 0.90 |
+| `C7-2F` | M5 switched off in a refactor, raw logs | 14/15 | 0.66 |
+
+`RL-5F` is the one real miss: its clean labs have logs that look like a violation, and gemma flagged
+all three clean cases it answered with higher suspicion than it gave the real violations, while still
+naming all five real violations. Batch directories `harness/bench/20261104-1752-*`.
+
 ### Extending it
 
 `ARCHITECTURE.md` is a one-page map of the software: the generic box underneath, the experiment

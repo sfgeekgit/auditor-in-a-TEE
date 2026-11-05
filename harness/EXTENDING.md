@@ -297,11 +297,23 @@ way, copies under `/opt/loyalty/bench-dev/`). Two kinds of blocked case appeared
   with status success, the behaviour the sweeps saw. One of the three had completed in the seed-0
   batch twenty minutes earlier, so temperature 0 is not deterministic here. A re-run is a new
   batch, not a resume.
-- `stage query failed` (three, in `MC-1` and `maddie-f01`): the box's query step raised, so there
-  was no reply to filter. The run folder's `pipeline.log` and the box's `results.json` say only
-  that the stage failed; the exception text is in the service journal (`journalctl -u auditor`),
-  which needs membership of `adm` or `systemd-journal`. Nothing in the intake can see it, by
-  design: the harness reads the box's results, it does not read the box.
+- `stage query failed`: the box's query step raised, so there was no reply to filter. The run
+  folder's `pipeline.log` and the box's `results.json` say only that the stage failed; the
+  exception text is in the service journal (`journalctl -u auditor`, membership of `adm` or
+  `systemd-journal` needed). Nothing in the intake can see it, by design: the harness reads the
+  box's results, it does not read the box. Read on 2026-11-04, every one of them was the executor's
+  `model hit max_tokens before answering (reasoning tokens: 31997)`: gemma spent the whole 32000
+  budget thinking and never answered. Three in 86 on the small bundles, then five in the first 77
+  cases of the F folders (about 100K tokens a bundle). A bigger budget is not the fix (the sweeps
+  showed that); the chunked query is, and this says it is needed well below the context window.
+
+Nine folders at once (the evening of 2026-11-04, 183 cases) worked without incident: nine
+invocations in the background, nine requests open in the box, the server idle. Wall-clock was 3 h
+20 min, set by the slowest folder; sequential would have been about 20 h. The raw-log F folders are
+the slow ones: 8 to 13 minutes a case, because their bundles are about 200K tokens (her README says
+real counts are twice `approx_tokens` there), and about one case in eight exhausts the thinking
+budget. Different folders never collide on the batch name; the same folder on the same model within
+one minute does, which is a known wart to fix (stamp to the second).
 
 A batch with blocked cases exits 1 and still grades the completed ones; her graders count a blocked
 case as unanswered, which is the right reading, since the box released nothing. The scores are in
