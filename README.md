@@ -253,7 +253,9 @@ Earlier sweeps:
 folders (`slbench-pilot/benchmarks/<name>/`: bundles, her agreement and reply schema as files, her
 grader named in the folder) through the box, one audit per case, and grades the batch with the
 folder's own grader. Her texts go into the plan word for word; the egress filter checks each reply
-against the folder's `schema.json`. `pipeline.sh` and `sweep.sh` are deprecated in its favour; see
+against the folder's `schema.json`. `sweep` in place of the model runs all six models side by side
+into one batch, and the grader's `grade.md` then has a section per model. `pipeline.sh` and
+`sweep.sh` are deprecated in its favour; see
 `harness/EXTENDING.md`, "Benchmark intake" and "Entry points and deprecation".
 
 First batches, 2026-11-04, gemma4-31b, one run each, graded by the folder's own grader. Single

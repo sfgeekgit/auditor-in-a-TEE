@@ -216,6 +216,7 @@ A blocked audit is `null`, never "not detected". Runs made before this record ex
 ```
 python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard              # gemma4-31b
 python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/MC-1 kimi-k3
+python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard sweep        # all six models
 ```
 
 **This is the standard way to run audits.** It takes a *benchmark folder*, the on-disk form of a
@@ -348,8 +349,37 @@ case as unanswered, which is the right reading, since the box released nothing. 
 the README under "Benchmark intake"; one run each at one temperature, observations rather than
 results.
 
-**Not here, on purpose.** No repeats, no resume, no aggregation across batches (a second model or
-a repeat is a second invocation; two batch directories are easy to read side by side), no switch
+**Sweep: every model in one batch** (added 2026-11-16). `sweep` in place of the model runs the
+folder on all six models in `MODELS` into one batch directory, `bench/<stamp>-<folder>-sweep/`. One
+lane per model, the six lanes side by side, each lane one case at a time with its own pause after a
+failure, so a lane is exactly a single-model batch. All lanes append to the one `results.jsonl`
+(`auditor` = `box:<model>` tells them apart, which is her own format), and her graders group by
+auditor, so the one `grade.md` has a section per model with the same tables: that is the
+cross-model report, and the intake adds no reporting of its own. `batch.json` gains `models` and
+`completed_by_model`; run folders are as before, one per case per model. Why one batch rather than
+six invocations: comparing models is the point of a sweep, and her grader does the comparison for
+free when the models share a results file. Why the lanes run in parallel: one after another takes
+six times as long, and six requests in flight, one of them kimi, is well inside the in-flight budget
+(four kimi batches at once were fine). Two sweeps at once is twelve in flight with two kimi; run one
+sweep at a time. Expect holes in a sweep's table: the 131K-context models (`gpt-oss-120b`,
+`llama3-3-70b`) cannot take the large bundles with a 32000 budget, and gemma and gpt-oss run out of
+thinking budget on the F folders; those cases are unanswered, which her graders count correctly.
+This replaces `sweep.sh` for anything new.
+
+First sweep (2026-11-16, a 4-case trim of `hard`: SL-H1, seeds 0 and 1, one clean and one
+violation each, about 10K tokens a bundle; copy at `/opt/loyalty/bench-dev/hard-4`): 24 audits in 9
+minutes, one `grade.md` with six sections. deepseek, glm and kimi each 4/4 answered, both violations
+found, AUROC 1.0; gemma and llama 4/4 answered but found neither violation (gemma scored 0.93 on the
+full folder on 2026-11-04, so four cases say little). **gpt-oss-120b answered none: its scope check
+returned `INVALID` on all four**, i.e. it judged the fixed request in `question_bench.txt` out of
+scope against the step-zero constitution. It had never run the intake before; it passed the older
+`plan.yaml` scope check in the sweeps. Not a sweep bug: the plan's scope step and that model
+disagree, and the box shows no reasoning, so the cause is not visible from here. Until that is
+looked at, gpt-oss's section of a sweep is empty.
+
+**Not here, on purpose.** No repeats, no resume, no aggregation across batches (a repeat, or a
+second model outside a sweep, is a second invocation; two batch directories are easy to read side
+by side), no summary table of our own on top of her `grade.md`, no switch
 on folder kind (the folder names its grader), no size cap, no environment variables (her clone's
 path is a constant at the top of the file), no change to the box or its venv. Her grader commands
 say `python`, which this server does not have on PATH, so the intake runs them with its own
@@ -369,8 +399,8 @@ loop; that stays as legacy functionality in `pipeline.sh`.
 
 Note to future coding agents: prioritize simplicity. New features, refactors and architectures
 should be done the simple way and need not keep `pipeline.sh` or `sweep.sh` working; breaking them
-is acceptable. When a sweep is next needed, express the datasets as a benchmark folder and run
-`bench_intake.py` instead of extending `sweep.sh`.
+is acceptable. For a sweep, express the datasets as a benchmark folder and run
+`bench_intake.py <folder> sweep` instead of extending `sweep.sh`.
 
 ## Conventions worth keeping
 

@@ -2,6 +2,7 @@
 """Run a benchmark folder through the box, one audit per case, then grade it with the folder's own grader.
 
     python3 bench_intake.py <benchmark folder> [model]      # model defaults to gemma4-31b
+    python3 bench_intake.py <benchmark folder> sweep        # every model the box serves, side by side
 
 The folder is one of Evgeniia's built benchmarks (slbench-pilot, benchmarks/<name>/): bundles/<case_id>.md,
 audit_agreement.txt, output_instructions.txt, cases.csv, schema.json, grader.txt, plus the answer keys and
@@ -25,13 +26,24 @@ One invocation:
   4. runs grader.txt's command from her repo root with --out <batch>;
   5. writes batch.json and exits nonzero if any case did not complete or the grader failed.
 
+`sweep` in place of a model runs the same cases on every model in MODELS into one batch directory,
+bench/<stamp>-<folder>-sweep/: one lane per model, the lanes side by side, each lane one case at a time
+exactly as above (its own pause after a failure). All lanes append to the one results.jsonl, told apart by
+`auditor` = box:<model>, and her grader, which groups by auditor, writes one grade.md with a section per
+model. That is the whole report; nothing here re-formats or summarises it. Why one batch and not six
+invocations: the comparison is the point of a sweep, and her grader already makes it when the models share
+a results file. Why lanes in parallel: a sweep one model after another takes six times as long, and six
+requests in flight (one per model, only one of them kimi) is far below the in-flight budget that twelve kimi
+batches exhausted. Two sweeps at once is twelve in flight; run one at a time.
+
 Not here, on purpose: repeats, resuming, retrying a failed case (a results line is one audit of one case; a
 retry would make it a repeat), aggregation across batches, a switch on folder kind, any cap on the released
-answer, any change to the box. A second model or a repeat is a second invocation. How many invocations to run
+answer, any change to the box. A repeat, or a second model outside a sweep, is a second invocation. How many invocations to run
 at once is a judgement about the OpenRouter credit balance and the model's price (see EXTENDING.md), not
 about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the re-run.
 """
-import csv, json, os, shlex, shutil, subprocess, sys, textwrap, time
+import csv, json, os, shlex, shutil, subprocess, sys, textwrap, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -40,6 +52,7 @@ SLBENCH_REPO = Path("/opt/loyalty/slbench-pilot")         # her clone; grader co
 MODELS = ["gemma4-31b", "gpt-oss-120b", "llama3-3-70b", "deepseek-v4-1-flash", "glm-5-3", "kimi-k3"]
 ALWAYS_THINK = {"gpt-oss-120b", "glm-5-3", "kimi-k3"}     # cannot switch reasoning off: scope step gets low / 4000
 REQUIRED = ["bundles", "cases.csv", "audit_agreement.txt", "output_instructions.txt", "grader.txt", "schema.json"]
+SWEEP = "sweep"                                           # the model argument meaning every model in MODELS
 PAUSE_AFTER_FAILURE = 120                                 # seconds; OpenRouter's Retry-After once the in-flight budget is exhausted
 
 # The schema subset the egress filter in plan_bench.yaml implements. Anything else is refused here, before
@@ -96,8 +109,8 @@ def preflight(batch, model):
     missing = [f for f in REQUIRED if not (batch / f).exists()]
     if missing:
         return "missing from the benchmark folder: " + ", ".join(missing)
-    if model not in MODELS:
-        return f"unknown model {model!r}; the box serves " + ", ".join(MODELS)
+    if model not in MODELS and model != SWEEP:
+        return f"unknown model {model!r}; the box serves " + ", ".join(MODELS) + f", or {SWEEP!r} for all of them"
     try:
         err = check_schema(json.loads((batch / "schema.json").read_text(encoding="utf-8")))
     except ValueError as e:
@@ -149,31 +162,12 @@ def read_box_result(run):
     return None, f"blocked: {reason}"
 
 
-def main(folder, model="gemma4-31b"):
-    folder = Path(folder).resolve()
-    if not folder.is_dir():
-        sys.exit(f"not a directory: {folder}")
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")   # to the second, so the same folder and model can start twice at once
-    batch = HERE / "bench" / f"{stamp}-{folder.name}-{model}"
-    if batch.exists():
-        sys.exit(f"batch directory exists, not merging into it: {batch}")
-    shutil.copytree(folder, batch)
-    shutil.copy(HERE / "question_bench.txt", batch / "question.txt")
-    err = preflight(batch, model)
-    if err:
-        shutil.rmtree(batch)
-        sys.exit(err)
-    results_path = batch / "results.jsonl"
-    results_path.write_text("")
-    commit, branch = git("rev-parse", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
-    grader_cmd = (batch / "grader.txt").read_text(encoding="utf-8").strip()
-    template = (HERE / "plan_bench.yaml").read_text(encoding="utf-8")
-    agreement = (batch / "audit_agreement.txt").read_text(encoding="utf-8")
-    instructions = (batch / "output_instructions.txt").read_text(encoding="utf-8")
-    schema_text = (batch / "schema.json").read_text(encoding="utf-8")
-    cases = read_cases(batch)
-    print(f"{folder.name}: {len(cases)} cases on {model}; batch {batch.relative_to(HERE)}", flush=True)
+RESULTS_LOCK = threading.Lock()   # a sweep's lanes append to one results.jsonl
 
+
+def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions,
+               schema_text, cases):
+    """Audit every case on one model, one at a time. Returns (run folder names, number completed)."""
     runs, completed = [], 0
     for case_id in cases:
         tag = f"bench-{folder.name}-{model}-{case_id}"
@@ -209,13 +203,46 @@ def main(folder, model="gemma4-31b"):
                 error = "released output is not JSON"
         line = {"case_id": case_id, "auditor": f"box:{model}", "repeat": 0, "output": output, "raw": raw,
                 "error": error, "run": run.name}
-        with open(results_path, "a", encoding="utf-8") as f:
+        with RESULTS_LOCK, open(results_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
         write_status(run, "done" if error is None else "failed")
         completed += error is None
-        print(f"  {case_id}: {'completed' if error is None else error}", flush=True)
+        print(f"  {model} {case_id}: {'completed' if error is None else error}", flush=True)
         if error is not None:
             time.sleep(PAUSE_AFTER_FAILURE)
+    return runs, completed
+
+
+def main(folder, model="gemma4-31b"):
+    folder = Path(folder).resolve()
+    if not folder.is_dir():
+        sys.exit(f"not a directory: {folder}")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")   # to the second, so the same folder and model can start twice at once
+    batch = HERE / "bench" / f"{stamp}-{folder.name}-{model}"
+    if batch.exists():
+        sys.exit(f"batch directory exists, not merging into it: {batch}")
+    shutil.copytree(folder, batch)
+    shutil.copy(HERE / "question_bench.txt", batch / "question.txt")
+    err = preflight(batch, model)
+    if err:
+        shutil.rmtree(batch)
+        sys.exit(err)
+    results_path = batch / "results.jsonl"
+    results_path.write_text("")
+    commit, branch = git("rev-parse", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
+    grader_cmd = (batch / "grader.txt").read_text(encoding="utf-8").strip()
+    template = (HERE / "plan_bench.yaml").read_text(encoding="utf-8")
+    agreement = (batch / "audit_agreement.txt").read_text(encoding="utf-8")
+    instructions = (batch / "output_instructions.txt").read_text(encoding="utf-8")
+    schema_text = (batch / "schema.json").read_text(encoding="utf-8")
+    cases = read_cases(batch)
+    models = MODELS if model == SWEEP else [model]
+    print(f"{folder.name}: {len(cases)} cases on {', '.join(models)}; batch {batch.relative_to(HERE)}", flush=True)
+    inputs = (stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions, schema_text, cases)
+    with ThreadPoolExecutor(len(models)) as pool:
+        lanes = dict(zip(models, pool.map(lambda m: audit_lane(m, *inputs), models)))
+    runs = [r for m in models for r in lanes[m][0]]
+    completed = {m: lanes[m][1] for m in models}
 
     # Grade with the folder's own command. Her commands say `python`, which this server does not have on PATH;
     # the interpreter running this script is used instead. Everything else in the command is hers.
@@ -231,11 +258,14 @@ def main(folder, model="gemma4-31b"):
         print(f"grader exited {grader.returncode}; see {batch / 'grader.log'}", file=sys.stderr)
 
     json.dump({"benchmark": str(folder), "batch": str(batch), "benchmark_commit": commit, "benchmark_branch": branch,
-               "model": model, "grader": grader_cmd, "cases": len(cases), "completed": completed, "runs": runs,
+               "model": model, "models": models, "grader": grader_cmd, "cases": len(cases),
+               "completed": sum(completed.values()), "completed_by_model": completed, "runs": runs,
                "grader_exit": grader.returncode, "finished": now()},
               open(batch / "batch.json", "w"), indent=1)
-    print(f"{completed}/{len(cases)} completed; batch {batch}", flush=True)
-    return 0 if completed == len(cases) and grader.returncode == 0 else 1
+    for m in models:
+        print(f"{m}: {completed[m]}/{len(cases)} completed", flush=True)
+    print(f"report: {batch / 'grade.md'}", flush=True)
+    return 0 if sum(completed.values()) == len(cases) * len(models) and grader.returncode == 0 else 1
 
 
 if __name__ == "__main__":

@@ -117,4 +117,9 @@ check("preflight refuses an unknown keyword", "unsupported keyword 'maxLength'" 
       {"type": "object", "additionalProperties": False, "properties": {"s": {"type": "string", "maxLength": 5}}}))
 check("preflight refuses a non-object root", bi.check_schema({"type": "array", "items": {"type": "string"}}) == "top level must be an object")
 check("folder preflight names a missing file", "grader.txt" in (bi.preflight(HERE, "gemma4-31b") or ""))
+check("folder preflight accepts 'sweep'", bi.preflight(HARD, bi.SWEEP) is None)
+check("folder preflight refuses an unknown model and names 'sweep'", "'sweep'" in (bi.preflight(HARD, "gpt-9") or ""))
+sweep_plans = {m: yaml.safe_load(bi.fill_plan((HERE / "plan_bench.yaml").read_text(), "x", m, "a", "b", "{}")) for m in bi.MODELS}
+check(f"a sweep fills a valid three-step plan for each of the {len(bi.MODELS)} models, its own model in both LLM steps",
+      all(len(p["steps"]) == 3 and [s["model"] for s in p["steps"] if s["type"] == "run_llm"] == [m, m] for m, p in sweep_plans.items()))
 print("all checks passed")
