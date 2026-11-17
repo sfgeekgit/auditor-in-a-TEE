@@ -28,8 +28,10 @@ log = logging.getLogger(__name__)
 # Plans use Tinfoil's model ids, as upstream's do; this table maps each id the
 # box serves to its OpenRouter id. A plan whose LLM step names a model that is
 # not here is rejected when the plan is created, before anyone signs it.
-# Tinfoil's chat catalogue checked 2026-10-24: https://docs.tinfoil.sh/models/chat.md
-# (it changes about monthly; a retired id should be removed here too).
+# Tinfoil's chat catalogue checked 2026-11-16: https://docs.tinfoil.sh/models/chat.md
+# (it changes about monthly; a retired id should be removed here too). The table
+# mirrors that catalogue: 2026-11-16 kimi-k3 was replaced by kimi-k3-1-pro and
+# inkling-2-small was added (Tinfoil marks it, like deepseek, experimental).
 #
 # This table is the one list of models. The harness (harness/bench_intake.py)
 # reads it from this file, without importing it, for its model list, `sweep`
@@ -47,7 +49,8 @@ MODELS = {
     "llama3-3-70b":        {"openrouter": "meta-llama/llama-3.3-70b-instruct", "always_thinks": False, "context": 131072},  # no reasoning; `reasoning:` is ignored
     "deepseek-v4-1-flash": {"openrouter": "deepseek/deepseek-v4.1-flash",      "always_thinks": False, "context": 1048576}, # marked experimental on Tinfoil
     "glm-5-3":             {"openrouter": "z-ai/glm-5.3",                      "always_thinks": True,  "context": 1048576},
-    "kimi-k3":             {"openrouter": "moonshotai/kimi-k3",                "always_thinks": True,  "context": 1048576}, # output tokens cost ~25x gemma's
+    "kimi-k3-1-pro":       {"openrouter": "moonshotai/kimi-k3.1-pro",          "always_thinks": True,  "context": 1048576}, # kimi-k3's successor (k3 cost ~25x gemma per output token)
+    "inkling-2-small":     {"openrouter": "thinkingmachines/inkling-2-small",  "always_thinks": True,  "context": 1048576}, # Tinfoil lists effort none..max, but OpenRouter refuses reasoning off ("Reasoning is mandatory", 2026-11-16); experimental on Tinfoil
 }
 
 

@@ -135,12 +135,14 @@ same data. Raise it only to sample several independent answers and vote.
 
 **Which model.** Each LLM step's `model:` picks it, and nothing else can: the model is part of the
 signed plan. Names are Tinfoil's ids, as in upstream's plans, and the table `MODELS` in
-`webapp/dsl_executor.py` maps each one the box serves to its OpenRouter id (checked against Tinfoil's
-catalogue on 2026-10-24: `gemma4-31b`, `gpt-oss-120b`, `llama3-3-70b`, `deepseek-v4-1-flash`,
-`glm-5-3`, `kimi-k3`). A plan naming anything else is refused at creation. To try another model,
+`webapp/dsl_executor.py` maps each one the box serves to its OpenRouter id. The table mirrors
+Tinfoil's chat catalogue (checked 2026-11-16: `gemma4-31b`, `gpt-oss-120b`, `llama3-3-70b`,
+`deepseek-v4-1-flash`, `glm-5-3`, `kimi-k3-1-pro`, `inkling-2-small`; until that day it had
+`kimi-k3` in place of the last two, and every kimi result in this file is `kimi-k3`). A plan naming anything else is refused at creation. To try another model,
 change `model:` in the plan (a different model is a different plan, with a new hash, which is the
 point) and run the audit with `PLAN=... ./run_audit.sh`; the pipeline always uses `plan.yaml`. Steps
-may use different models. Two cautions: `glm-5-3` and `kimi-k3` always think, so `reasoning: off`
+may use different models. Two cautions: models marked `always_thinks` in the table (`gpt-oss-120b`,
+`glm-5-3`, `kimi-k3-1-pro`, `inkling-2-small`) cannot switch thinking off, so `reasoning: off`
 does nothing for them and the 20-token scope check must be given a real budget; and the query step
 pastes the whole dataset into one prompt (75-80k tokens for our sets), so the 128-131K-context
 models (`gpt-oss-120b`, `llama3-3-70b`) have little headroom. To add a model the box may serve, add
@@ -219,7 +221,7 @@ A blocked audit is `null`, never "not detected". Runs made before this record ex
 
 ```
 python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard              # gemma4-31b
-python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/MC-1 kimi-k3
+python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/MC-1 kimi-k3-1-pro
 python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard sweep        # every model the box serves
 python3 bench_intake.py --help                                                   # usage and the served models
 ```
@@ -355,18 +357,18 @@ the README under "Benchmark intake"; one run each at one temperature, observatio
 results.
 
 **Sweep: every model in one batch** (added 2026-11-16). `sweep` in place of the model runs the
-folder on every model in the box's `MODELS` table (six today) into one batch directory, `bench/<stamp>-<folder>-sweep/`. One
-lane per model, the six lanes side by side, each lane one case at a time with its own pause after a
+folder on every model in the box's `MODELS` table (seven since 2026-11-16) into one batch directory,
+`bench/<stamp>-<folder>-sweep/`. One lane per model, the lanes side by side, each lane one case at a time with its own pause after a
 failure, so a lane is exactly a single-model batch. All lanes append to the one `results.jsonl`
 (`auditor` = `box:<model>` tells them apart, which is her own format), and her graders group by
 auditor, so the one `grade.md` has a section per model with the same tables: that is the
 cross-model report, and the intake adds no reporting of its own. `batch.json` gains `models` and
 `completed_by_model`; run folders are as before, one per case per model. Why one batch rather than
-six invocations: comparing models is the point of a sweep, and her grader does the comparison for
-free when the models share a results file. Why the lanes run in parallel: one after another takes
-six times as long, and six requests in flight, one of them kimi, is well inside the in-flight budget
-(four kimi batches at once were fine). Two sweeps at once is twelve in flight with two kimi; run one
-sweep at a time. Expect holes in a sweep's table: the 131K-context models (`gpt-oss-120b`,
+one invocation per model: comparing models is the point of a sweep, and her grader does the
+comparison for free when the models share a results file. Why the lanes run in parallel: one after
+another takes seven times as long, and seven requests in flight, one of them kimi, is well inside the
+in-flight budget (four kimi batches at once were fine). Two sweeps at once doubles that with two
+kimi; run one sweep at a time. Expect holes in a sweep's table: the 131K-context models (`gpt-oss-120b`,
 `llama3-3-70b`) cannot take the large bundles with a 32000 budget, and gemma and gpt-oss run out of
 thinking budget on the F folders; those cases are unanswered, which her graders count correctly.
 This replaces `sweep.sh` for anything new.

@@ -15,7 +15,8 @@ This fork adds:
    `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, `LLM_TEMPERATURE` (default 0), `LLM_REASONING`
    (default `on`), `LLM_MIN_MAX_TOKENS`.
    Model: each LLM step's `model:` names the model, using Tinfoil's ids as upstream plans do
-   (`gemma4-31b`, `gpt-oss-120b`, `llama3-3-70b`, `deepseek-v4-1-flash`, `glm-5-3`, `kimi-k3`); the
+   (`gemma4-31b`, `gpt-oss-120b`, `llama3-3-70b`, `deepseek-v4-1-flash`, `glm-5-3`, `kimi-k3-1-pro`,
+   `inkling-2-small`, Tinfoil's chat list on 2026-11-16; results below before that date are `kimi-k3`); the
    table `MODELS` in `webapp/dsl_executor.py` maps each to its OpenRouter id (and records whether it
    always thinks and its context window; the harness reads the table from there). A plan whose LLM step
    names no model, or one not in the table, is refused when it is created, before anyone signs.

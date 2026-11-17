@@ -52,7 +52,7 @@ check("plan parses, three steps, model in both LLM steps",
 check("agreement verbatim at the start of the query prompt", q.startswith(agreement + "\n\n"))
 check("bundle, blank line, instructions: her user-message layout", q.endswith("\n\n{data1}\n\n" + instructions + "\n"))
 check("data2 is not in the query", "{data2}" not in q)
-kimi = yaml.safe_load(bi.fill_plan((HERE / "plan_bench.yaml").read_text(), "x", "kimi-k3", "a", "b", "{}"))["steps"][0]
+kimi = yaml.safe_load(bi.fill_plan((HERE / "plan_bench.yaml").read_text(), "x", "kimi-k3-1-pro", "a", "b", "{}"))["steps"][0]
 check("scope step off/20; low/4000 for an always-thinking model",
       plan["steps"][0]["reasoning"] is False and plan["steps"][0]["max_tokens"] == 20
       and kimi["reasoning"] == "low" and kimi["max_tokens"] == 4000)

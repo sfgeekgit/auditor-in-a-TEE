@@ -31,11 +31,11 @@ One invocation:
 into one batch directory, bench/<stamp>-<folder>-sweep/: one lane per model, the lanes side by side, each lane one case at a time
 exactly as above (its own pause after a failure). All lanes append to the one results.jsonl, told apart by
 `auditor` = box:<model>, and her grader, which groups by auditor, writes one grade.md with a section per
-model. That is the whole report; nothing here re-formats or summarises it. Why one batch and not six
-invocations: the comparison is the point of a sweep, and her grader already makes it when the models share
-a results file. Why lanes in parallel: a sweep one model after another takes six times as long, and six
-requests in flight (one per model, only one of them kimi) is far below the in-flight budget that twelve kimi
-batches exhausted. Two sweeps at once is twelve in flight; run one at a time.
+model. That is the whole report; nothing here re-formats or summarises it. Why one batch and not one
+invocation per model: the comparison is the point of a sweep, and her grader already makes it when the models share
+a results file. Why lanes in parallel: a sweep one model after another takes as many times as long as
+there are models, and one request in flight per model (only one of them kimi) is far below the in-flight budget
+that twelve kimi batches exhausted. Two sweeps at once doubles that; run one at a time.
 
 Not here, on purpose: repeats, resuming, retrying a failed case (a results line is one audit of one case; a
 retry would make it a repeat), aggregation across batches, a switch on folder kind, any cap on the released
