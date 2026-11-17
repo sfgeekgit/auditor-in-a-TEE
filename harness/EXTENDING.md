@@ -312,8 +312,36 @@ invocations in the background, nine requests open in the box, the server idle. W
 20 min, set by the slowest folder; sequential would have been about 20 h. The raw-log F folders are
 the slow ones: 8 to 13 minutes a case, because their bundles are about 200K tokens (her README says
 real counts are twice `approx_tokens` there), and about one case in eight exhausts the thinking
-budget. Different folders never collide on the batch name; the same folder on the same model within
-one minute does, which is a known wart to fix (stamp to the second).
+budget. Batch and run folder names carry a stamp to the second, so starting the same folder on the
+same model twice at once does not collide (the first version stamped to the minute and refused the
+second start inside it).
+
+Twelve folders at once on kimi-k3 (2026-11-06, 269 cases) did not work, for a limit the nine gemma
+batches never touched. OpenRouter reserves the worst-case cost of every request in flight (the prompt
+plus the step's full `max_tokens` at the model's price) against the account's credit balance, not
+the key's spending cap. Twelve kimi queries at once on 100 to 200K-token bundles with a 32000 output
+budget exhausted it, and OpenRouter then refused every new call for 120 s (error 402
+`in_flight_budget_exhausted`, `Retry-After: 120`) while the calls already in flight completed. The
+intake at the time started the next case the moment one failed, so the five batches that were
+between cases burned through 60 cases in those two minutes, one failure every few seconds, each a
+`stage input failed` from the tiny scope step. Two consequences: after a failed case the intake now
+waits 120 s before the next one (it does not tell failure kinds apart; two idle minutes after a
+thinking-budget or filter failure cost nothing), and how many batches to run at once is a judgement
+about the credit balance and the model's price, not about the server (gemma's output is about 25
+times cheaper than kimi's, which is why nine gemma batches were far below the limit). Retrying the
+refused case was considered and rejected: a results line is one audit of one case, a retry would
+make it a repeat, and repeats and resume are out of this script on purpose; the pause plus modest
+concurrency keeps the loss to one case per batch per event.
+
+The re-run (2026-11-07, four lanes each working through its folders in turn, so four batches in
+flight at any moment) did 256 cases in four hours with one refusal in all, at the scope step, kept to
+that one case by the pause. On kimi a raw-log case takes 3 to 6 minutes against gemma's 8 to 13, and
+a small-bundle folder about a minute a case. Kimi exhausts the thinking budget more often than gemma
+on the raw-log folders: 34 of 120 F-folder cases against about 19 (the box says only that the query
+stage failed; the timing, 3 to 13 minutes, and the journal say which). So the thinking-budget problem
+is not gemma's alone, and the chunked query's piece size has to fit the budget for every model.
+Kimi's replies also fail the egress filter a little more often (five in 256: undeclared top-level
+key, invalid JSON, no JSON object), and when it answers it scores higher (the README tables).
 
 A batch with blocked cases exits 1 and still grades the completed ones; her graders count a blocked
 case as unanswered, which is the right reading, since the box released nothing. The scores are in

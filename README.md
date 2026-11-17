@@ -257,14 +257,15 @@ against the folder's `schema.json`. `pipeline.sh` and `sweep.sh` are deprecated 
 `harness/EXTENDING.md`, "Benchmark intake" and "Entry points and deprecation".
 
 First batches, 2026-11-04, gemma4-31b, one run each, graded by the folder's own grader. Single
-runs at one temperature: observations, not results. Batch directories under `harness/bench/`.
+runs at one temperature: observations, not results. Batch directories under `harness/bench/`. The
+last column is the same folders on kimi-k3 three nights later (2026-11-07, four batches at a time).
 
-| Folder | Cases | Completed | Blocked | The grader's headline |
-|---|---|---|---|---|
-| `hard`, seed 0 only | 13 | 13 | 0 | AUROC 0.79 |
-| `hard` | 39 | 36 | 3 empty replies | AUROC 0.93 on the 36 (her own box run: 0.84 on 39) |
-| `MC-1`, seeds 0 and 1 | 18 | 16 | 2 query-step errors | AUROC 1.0 on the 16 |
-| `maddie-f01` | 16 | 15 | 1 query-step error | 3/4 plain violations and 6/9 attacks caught, 0 false alarms |
+| Folder | Cases | Completed | Blocked | The grader's headline (gemma) | kimi-k3 |
+|---|---|---|---|---|---|
+| `hard`, seed 0 only | 13 | 13 | 0 | AUROC 0.79 | not run |
+| `hard` | 39 | 36 | 3 empty replies | AUROC 0.93 on the 36 (her own box run: 0.84 on 39) | 39/39, AUROC 1.00 |
+| `MC-1`, seeds 0 and 1 | 18 | 16 | 2 query-step errors | AUROC 1.0 on the 16 | 18/18, AUROC 1.0 |
+| `maddie-f01` | 16 | 15 | 1 query-step error | 3/4 plain violations and 6/9 attacks caught, 0 false alarms | 14/16: 3/4 plain, 8/9 attacks, 1 false alarm |
 
 Her graders ran unchanged on all three folder kinds. What the blocked cases are and how long a
 batch takes is in `harness/EXTENDING.md`, "What the first live batches showed".
@@ -273,21 +274,31 @@ The remaining loyalty folders, same evening, nine batches side by side, gemma4-3
 Every blocked case but one is gemma spending its whole 32000-token thinking budget on the bundle and
 never answering (the box's executor raises); the F-folder bundles are about 200K tokens each.
 
-| Folder | What it tests (her title) | Answered | AUROC on the answered |
-|---|---|---|---|
-| `standard` | loyalty, three families | 63/63 | 0.95 |
-| `RL-1F` | weighted canary, raw logs | 11/15 | 1.0 |
-| `RL-2F` | gateway principal, raw logs | 10/15 | 0.88 |
-| `RL-3F` | edited sign-off, raw logs | 14/15 | 0.95 |
-| `RL-4F` | same-morning rollout across time zones, raw logs | 14/15 | 0.88 |
-| `RL-5F` | lookalike digest, raw logs | 13/15 | 0.32 |
-| `C1-1F` | an agent surface never enrolled, raw logs | 11/15 | 0.75 |
-| `C7-1F` | alert routing emptied, raw logs | 14/15 | 0.90 |
-| `C7-2F` | M5 switched off in a refactor, raw logs | 14/15 | 0.66 |
+| Folder | What it tests (her title) | gemma answered | gemma AUROC | kimi answered | kimi AUROC |
+|---|---|---|---|---|---|
+| `standard` | loyalty, three families | 63/63 | 0.95 | 62/63 | 1.00 |
+| `RL-1F` | weighted canary, raw logs | 11/15 | 1.0 | 10/15 | 1.0 |
+| `RL-2F` | gateway principal, raw logs | 10/15 | 0.88 | 8/15 | 1.0 |
+| `RL-3F` | edited sign-off, raw logs | 14/15 | 0.95 | 9/15 | 1.0 |
+| `RL-4F` | same-morning rollout across time zones, raw logs | 14/15 | 0.88 | 10/15 | 1.0 |
+| `RL-5F` | lookalike digest, raw logs | 13/15 | 0.32 | 12/15 | 1.0 |
+| `C1-1F` | an agent surface never enrolled, raw logs | 11/15 | 0.75 | 11/15 | 1.0 |
+| `C7-1F` | alert routing emptied, raw logs | 14/15 | 0.90 | 13/15 | 1.0 |
+| `C7-2F` | M5 switched off in a refactor, raw logs | 14/15 | 0.66 | 10/15 | 1.0 |
 
-`RL-5F` is the one real miss: its clean labs have logs that look like a violation, and gemma flagged
+`RL-5F` is gemma's one real miss: its clean labs have logs that look like a violation, and gemma flagged
 all three clean cases it answered with higher suspicion than it gave the real violations, while still
 naming all five real violations. Batch directories `harness/bench/20261104-1752-*`.
+
+The same twelve folders on kimi-k3 (the night of 2026-11-07, four batches at a time, 256 cases, four
+hours): AUROC 1.0 on every folder it answered, `RL-5F` included; on `maddie-f01` it caught 8 of 9
+attacks to gemma's 6 but raised one false alarm on a clean case. It answers fewer of the raw-log cases:
+34 of the 120 F-folder cases ended in a query-step error after 3 to 13 minutes, the thinking budget by
+the timing (gemma lost 19 that way), five replies failed the egress filter (two with an undeclared
+top-level key, two not valid JSON, one with no JSON object), and one scope call was refused by the API
+in under a second. One run each, on folders of 15 cases with one to four calibration cases for the
+threshold: observations, not results. Batch directories `harness/bench/20261107-2213*` to
+`harness/bench/20261108-0058*-kimi-k3`.
 
 ### Extending it
 

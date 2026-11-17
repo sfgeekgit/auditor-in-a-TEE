@@ -15,14 +15,23 @@ One invocation:
      every case, a known model;
   3. per case: fills plan_bench.yaml (her two texts verbatim, her schema as a Python literal), writes an
      ordinary run folder under runs/, calls run_audit.sh, reads the box's results.json, appends one line in
-     her results.jsonl format to the batch;
+     her results.jsonl format to the batch. After a failed case it waits PAUSE_AFTER_FAILURE seconds before
+     the next one. Why: OpenRouter reserves the worst-case cost of every request in flight against the
+     account's credits and, once that is exhausted, refuses every new call for 120 s (error 402
+     in_flight_budget_exhausted, Retry-After 120). Without the pause a batch burns through its cases in
+     that window, one failure every few seconds (twelve kimi batches at once lost 60 cases that way on
+     2026-11-06). The intake does not tell failure kinds apart: two idle minutes after a thinking-budget
+     or filter failure cost nothing;
   4. runs grader.txt's command from her repo root with --out <batch>;
   5. writes batch.json and exits nonzero if any case did not complete or the grader failed.
 
-Not here, on purpose: repeats, resuming, aggregation across batches, a switch on folder kind, any cap on the
-released answer, any change to the box. A second model or a repeat is a second invocation.
+Not here, on purpose: repeats, resuming, retrying a failed case (a results line is one audit of one case; a
+retry would make it a repeat), aggregation across batches, a switch on folder kind, any cap on the released
+answer, any change to the box. A second model or a repeat is a second invocation. How many invocations to run
+at once is a judgement about the OpenRouter credit balance and the model's price (see EXTENDING.md), not
+about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the re-run.
 """
-import csv, json, os, shlex, shutil, subprocess, sys, textwrap
+import csv, json, os, shlex, shutil, subprocess, sys, textwrap, time
 from datetime import datetime
 from pathlib import Path
 
@@ -31,6 +40,7 @@ SLBENCH_REPO = Path("/opt/loyalty/slbench-pilot")         # her clone; grader co
 MODELS = ["gemma4-31b", "gpt-oss-120b", "llama3-3-70b", "deepseek-v4-1-flash", "glm-5-3", "kimi-k3"]
 ALWAYS_THINK = {"gpt-oss-120b", "glm-5-3", "kimi-k3"}     # cannot switch reasoning off: scope step gets low / 4000
 REQUIRED = ["bundles", "cases.csv", "audit_agreement.txt", "output_instructions.txt", "grader.txt", "schema.json"]
+PAUSE_AFTER_FAILURE = 120                                 # seconds; OpenRouter's Retry-After once the in-flight budget is exhausted
 
 # The schema subset the egress filter in plan_bench.yaml implements. Anything else is refused here, before
 # money is spent, rather than silently ignored inside the box.
@@ -143,7 +153,7 @@ def main(folder, model="gemma4-31b"):
     folder = Path(folder).resolve()
     if not folder.is_dir():
         sys.exit(f"not a directory: {folder}")
-    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")   # to the second, so the same folder and model can start twice at once
     batch = HERE / "bench" / f"{stamp}-{folder.name}-{model}"
     if batch.exists():
         sys.exit(f"batch directory exists, not merging into it: {batch}")
@@ -204,6 +214,8 @@ def main(folder, model="gemma4-31b"):
         write_status(run, "done" if error is None else "failed")
         completed += error is None
         print(f"  {case_id}: {'completed' if error is None else error}", flush=True)
+        if error is not None:
+            time.sleep(PAUSE_AFTER_FAILURE)
 
     # Grade with the folder's own command. Her commands say `python`, which this server does not have on PATH;
     # the interpreter running this script is used instead. Everything else in the command is hers.
