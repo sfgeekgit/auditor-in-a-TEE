@@ -16,7 +16,8 @@ This fork adds:
    (default `on`), `LLM_MIN_MAX_TOKENS`.
    Model: each LLM step's `model:` names the model, using Tinfoil's ids as upstream plans do
    (`gemma4-31b`, `gpt-oss-120b`, `llama3-3-70b`, `deepseek-v4-1-flash`, `glm-5-3`, `kimi-k3`); the
-   table `MODELS` in `webapp/dsl_executor.py` maps each to its OpenRouter id. A plan whose LLM step
+   table `MODELS` in `webapp/dsl_executor.py` maps each to its OpenRouter id (and records whether it
+   always thinks and its context window; the harness reads the table from there). A plan whose LLM step
    names no model, or one not in the table, is refused when it is created, before anyone signs.
    Nothing outside the plan chooses the model: the model is part of what both parties sign, so an
    environment override would mean signing one model and running another. Upstream has one:
@@ -253,9 +254,9 @@ Earlier sweeps:
 folders (`slbench-pilot/benchmarks/<name>/`: bundles, her agreement and reply schema as files, her
 grader named in the folder) through the box, one audit per case, and grades the batch with the
 folder's own grader. Her texts go into the plan word for word; the egress filter checks each reply
-against the folder's `schema.json`. `sweep` in place of the model runs all six models side by side
+against the folder's `schema.json`. `sweep` in place of the model runs every model the box serves side by side
 into one batch, and the grader's `grade.md` then has a section per model. `pipeline.sh` and
-`sweep.sh` are deprecated in its favour; see
+`sweep.sh` are deprecated in its favour; `--help` prints usage and the served models; see
 `harness/EXTENDING.md`, "Benchmark intake" and "Entry points and deprecation".
 
 First batches, 2026-11-04, gemma4-31b, one run each, graded by the folder's own grader. Single

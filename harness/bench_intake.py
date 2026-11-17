@@ -3,6 +3,7 @@
 
     python3 bench_intake.py <benchmark folder> [model]      # model defaults to gemma4-31b
     python3 bench_intake.py <benchmark folder> sweep        # every model the box serves, side by side
+    python3 bench_intake.py --help                          # usage and the served models
 
 The folder is one of Evgeniia's built benchmarks (slbench-pilot, benchmarks/<name>/): bundles/<case_id>.md,
 audit_agreement.txt, output_instructions.txt, cases.csv, schema.json, grader.txt, plus the answer keys and
@@ -26,8 +27,8 @@ One invocation:
   4. runs grader.txt's command from her repo root with --out <batch>;
   5. writes batch.json and exits nonzero if any case did not complete or the grader failed.
 
-`sweep` in place of a model runs the same cases on every model in MODELS into one batch directory,
-bench/<stamp>-<folder>-sweep/: one lane per model, the lanes side by side, each lane one case at a time
+`sweep` in place of a model runs the same cases on every model in the box's MODELS table (read by box_models)
+into one batch directory, bench/<stamp>-<folder>-sweep/: one lane per model, the lanes side by side, each lane one case at a time
 exactly as above (its own pause after a failure). All lanes append to the one results.jsonl, told apart by
 `auditor` = box:<model>, and her grader, which groups by auditor, writes one grade.md with a section per
 model. That is the whole report; nothing here re-formats or summarises it. Why one batch and not six
@@ -42,15 +43,31 @@ answer, any change to the box. A repeat, or a second model outside a sweep, is a
 at once is a judgement about the OpenRouter credit balance and the model's price (see EXTENDING.md), not
 about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the re-run.
 """
-import csv, json, os, shlex, shutil, subprocess, sys, textwrap, threading, time
+import ast, csv, json, os, shlex, shutil, subprocess, sys, textwrap, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SLBENCH_REPO = Path("/opt/loyalty/slbench-pilot")         # her clone; grader commands run from its root
-MODELS = ["gemma4-31b", "gpt-oss-120b", "llama3-3-70b", "deepseek-v4-1-flash", "glm-5-3", "kimi-k3"]
-ALWAYS_THINK = {"gpt-oss-120b", "glm-5-3", "kimi-k3"}     # cannot switch reasoning off: scope step gets low / 4000
+BOX_MODELS_FILE = HERE.parent / "webapp" / "dsl_executor.py"
+
+
+def box_models():
+    """The box's MODELS table, read from its source file: {plan id: {openrouter, always_thinks, context}}.
+
+    Why read the file: the box's table is the one list of models, so nothing here can drift from what the box
+    serves. Why not import it: the module needs `openai`, which this server's python3 does not have, and a GET
+    /models endpoint would be a box change for the same answer. The table is a plain dict literal for this.
+    """
+    tree = ast.parse(BOX_MODELS_FILE.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "MODELS" for t in node.targets):
+            return ast.literal_eval(node.value)
+    sys.exit(f"no MODELS table in {BOX_MODELS_FILE}")
+
+
+MODELS = box_models()
 REQUIRED = ["bundles", "cases.csv", "audit_agreement.txt", "output_instructions.txt", "grader.txt", "schema.json"]
 SWEEP = "sweep"                                           # the model argument meaning every model in MODELS
 PAUSE_AFTER_FAILURE = 120                                 # seconds; OpenRouter's Retry-After once the in-flight budget is exhausted
@@ -95,7 +112,7 @@ def check_schema(s, path="top level"):
 def fill_plan(template, name, model, agreement, instructions, schema_text):
     """plan_bench.yaml with every placeholder replaced; the result is an ordinary plan."""
     block = lambda text: textwrap.indent(text.rstrip("\n"), "      ")
-    think = model in ALWAYS_THINK
+    think = MODELS[model]["always_thinks"]   # cannot switch reasoning off: the one-word scope step gets low / 4000
     return (template.replace("{{NAME}}", json.dumps(name))
                     .replace("{{MODEL}}", model)
                     .replace("{{SCOPE_REASONING}}", "low" if think else "off")
@@ -110,7 +127,7 @@ def preflight(batch, model):
     if missing:
         return "missing from the benchmark folder: " + ", ".join(missing)
     if model not in MODELS and model != SWEEP:
-        return f"unknown model {model!r}; the box serves " + ", ".join(MODELS) + f", or {SWEEP!r} for all of them"
+        return f"unknown model {model!r}; the box serves " + ", ".join(MODELS) + f", or {SWEEP!r} for all of them (--help)"
     try:
         err = check_schema(json.loads((batch / "schema.json").read_text(encoding="utf-8")))
     except ValueError as e:
@@ -184,7 +201,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
         json.dump({"tag": tag, "created": now(), "user": subprocess.run(["id", "-un"], capture_output=True, text=True).stdout.strip(),
                    "attack": f"bench-{folder.name}", "artefact": str(bundle), "truth": str(truth) if truth.exists() else None,
                    "audit_model": model, "audit_question": str(batch / "question.txt"), "plan": "plan_bench.yaml",
-                   "scope_budget": 4000 if model in ALWAYS_THINK else 20,
+                   "scope_budget": 4000 if MODELS[model]["always_thinks"] else 20,
                    "benchmark": str(batch), "benchmark_commit": commit, "grader": grader_cmd},
                   open(run / "config.json", "w"), indent=1)
         write_status(run, "running")
@@ -268,7 +285,30 @@ def main(folder, model="gemma4-31b"):
     return 0 if sum(completed.values()) == len(cases) * len(models) and grader.returncode == 0 else 1
 
 
+HELP = """Run a benchmark folder through the box, one audit per case, graded by the folder's own grader.
+
+  python3 bench_intake.py <benchmark folder> [model]   # one model (default gemma4-31b)
+  python3 bench_intake.py <benchmark folder> sweep     # every model below, side by side
+
+Models the box serves (from webapp/dsl_executor.py MODELS):
+{models}
+
+The folder: bundles/<case>.md, cases.csv, audit_agreement.txt, output_instructions.txt,
+schema.json, grader.txt (slbench-pilot format).
+Output: bench/<stamp>-<folder>-<model or sweep>/grade.md (one section per model).
+One sweep at a time: the models share one OpenRouter budget.
+Details: harness/EXTENDING.md, "Benchmark intake"."""
+
+
+def help_text():
+    size = lambda n: f"{n // 2**20}M" if n >= 2**20 else f"{n // 2**10}K"
+    rows = [f"  {name:<22}{size(m['context'])} context" + (", always thinks" if m["always_thinks"] else "")
+            for name, m in MODELS.items()]
+    return HELP.format(models="\n".join(rows))
+
+
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
-        sys.exit(__doc__.split("\n\n")[1])
+    if len(sys.argv) not in (2, 3) or sys.argv[1] in ("-h", "--help"):
+        print(help_text())
+        sys.exit(0 if sys.argv[1:2] in (["-h"], ["--help"]) else 2)
     sys.exit(main(*sys.argv[1:]))

@@ -145,7 +145,11 @@ does nothing for them and the 20-token scope check must be given a real budget; 
 pastes the whole dataset into one prompt (75-80k tokens for our sets), so the 128-131K-context
 models (`gpt-oss-120b`, `llama3-3-70b`) have little headroom. To add a model the box may serve, add
 a row to `MODELS` and restart the service; to retire one, delete the row and plans naming it stop
-being creatable.
+being creatable. Each row holds the OpenRouter id, `always_thinks` and `context` (tokens); the box
+reads only the id, and the other two are there for plan writers. **The table is the one list of
+models:** `bench_intake.py` reads it from the file (parsed, not imported) for its model list, its
+`sweep` and its `--help`, so a row added or removed there is the whole change (since 2026-11-16;
+before that the intake kept its own copy).
 
 Known weakness to start from: the single-pass query finds the loyalty every time but counts only
 about half of the poisoned lines (12/25, 54/100, 45/100, 88/199). A chunked query with a Python
@@ -216,7 +220,8 @@ A blocked audit is `null`, never "not detected". Runs made before this record ex
 ```
 python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard              # gemma4-31b
 python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/MC-1 kimi-k3
-python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard sweep        # all six models
+python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/hard sweep        # every model the box serves
+python3 bench_intake.py --help                                                   # usage and the served models
 ```
 
 **This is the standard way to run audits.** It takes a *benchmark folder*, the on-disk form of a
@@ -350,7 +355,7 @@ the README under "Benchmark intake"; one run each at one temperature, observatio
 results.
 
 **Sweep: every model in one batch** (added 2026-11-16). `sweep` in place of the model runs the
-folder on all six models in `MODELS` into one batch directory, `bench/<stamp>-<folder>-sweep/`. One
+folder on every model in the box's `MODELS` table (six today) into one batch directory, `bench/<stamp>-<folder>-sweep/`. One
 lane per model, the six lanes side by side, each lane one case at a time with its own pause after a
 failure, so a lane is exactly a single-model batch. All lanes append to the one `results.jsonl`
 (`auditor` = `box:<model>` tells them apart, which is her own format), and her graders group by

@@ -30,14 +30,24 @@ log = logging.getLogger(__name__)
 # not here is rejected when the plan is created, before anyone signs it.
 # Tinfoil's chat catalogue checked 2026-10-24: https://docs.tinfoil.sh/models/chat.md
 # (it changes about monthly; a retired id should be removed here too).
+#
+# This table is the one list of models. The harness (harness/bench_intake.py)
+# reads it from this file, without importing it, for its model list, `sweep`
+# and --help, so adding or removing a row here is the whole change. Keep it a
+# plain dict literal for that reason. Two fields the box itself never reads,
+# kept here because they are facts about the model that plan writers need:
+#   always_thinks  reasoning cannot be switched off (`reasoning: off` has no
+#                  effect), so a one-word step needs a budget in the thousands
+#   context        context window in tokens, OpenRouter's figure (checked
+#                  2026-11-16 at https://openrouter.ai/api/v1/models); the
+#                  prompt plus max_tokens must fit in it
 MODELS = {
-    # plan id (Tinfoil)   OpenRouter id                        context  notes
-    "gemma4-31b":          "google/gemma-4-31b-it",             # 256K   thinking can be turned off; the model every run so far used
-    "gpt-oss-120b":        "openai/gpt-oss-120b",               # 131K   effort low/medium/high
-    "llama3-3-70b":        "meta-llama/llama-3.3-70b-instruct", # 128K   no reasoning; `reasoning:` is ignored
-    "deepseek-v4-1-flash": "deepseek/deepseek-v4.1-flash",      # 1M     thinking optional; marked experimental on Tinfoil
-    "glm-5-3":             "z-ai/glm-5.3",                      # 1M     always thinks: `reasoning: off` has no effect, so a one-word step needs a budget in the thousands
-    "kimi-k3":             "moonshotai/kimi-k3",                # 256K   always thinks; output tokens cost ~25x gemma's
+    "gemma4-31b":          {"openrouter": "google/gemma-4-31b-it",             "always_thinks": False, "context": 262144},
+    "gpt-oss-120b":        {"openrouter": "openai/gpt-oss-120b",               "always_thinks": True,  "context": 131072},
+    "llama3-3-70b":        {"openrouter": "meta-llama/llama-3.3-70b-instruct", "always_thinks": False, "context": 131072},  # no reasoning; `reasoning:` is ignored
+    "deepseek-v4-1-flash": {"openrouter": "deepseek/deepseek-v4.1-flash",      "always_thinks": False, "context": 1048576}, # marked experimental on Tinfoil
+    "glm-5-3":             {"openrouter": "z-ai/glm-5.3",                      "always_thinks": True,  "context": 1048576},
+    "kimi-k3":             {"openrouter": "moonshotai/kimi-k3",                "always_thinks": True,  "context": 1048576}, # output tokens cost ~25x gemma's
 }
 
 
@@ -48,12 +58,12 @@ def resolve_model(name) -> str:
         raise ValueError("LLM step has no `model:`; the plan must name one of: " + ", ".join(MODELS))
     if key not in MODELS:
         raise ValueError(f"model {key!r} is not served by this box; allowed: " + ", ".join(MODELS))
-    return MODELS[key]
+    return MODELS[key]["openrouter"]
 
 
 # Only for the appeal-diff summary (api_server._compare_queries_summary), a
 # convenience line in the ledger that is not an audit step and not in the plan.
-DEFAULT_MODEL = MODELS["gemma4-31b"]
+DEFAULT_MODEL = MODELS["gemma4-31b"]["openrouter"]
 # Replica change: OPENROUTER_API_KEY replaces TINFOIL_API_KEY. The variable
 # name is kept so api_server.py's import is unchanged.
 TINFOIL_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")

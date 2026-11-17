@@ -122,4 +122,7 @@ check("folder preflight refuses an unknown model and names 'sweep'", "'sweep'" i
 sweep_plans = {m: yaml.safe_load(bi.fill_plan((HERE / "plan_bench.yaml").read_text(), "x", m, "a", "b", "{}")) for m in bi.MODELS}
 check(f"a sweep fills a valid three-step plan for each of the {len(bi.MODELS)} models, its own model in both LLM steps",
       all(len(p["steps"]) == 3 and [s["model"] for s in p["steps"] if s["type"] == "run_llm"] == [m, m] for m, p in sweep_plans.items()))
+check("the box's MODELS table parses, every row has openrouter, always_thinks, context",
+      len(bi.MODELS) >= 1 and all(set(m) == {"openrouter", "always_thinks", "context"} for m in bi.MODELS.values()))
+check("--help lists every model", all(name in bi.help_text() for name in bi.MODELS))
 print("all checks passed")
