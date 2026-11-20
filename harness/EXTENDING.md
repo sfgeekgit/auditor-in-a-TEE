@@ -307,13 +307,24 @@ way, copies under `/opt/loyalty/bench-dev/`). Two kinds of blocked case appeared
   batch, not a resume.
 - `stage query failed`: the box's query step raised, so there was no reply to filter. The run
   folder's `pipeline.log` and the box's `results.json` say only that the stage failed; the
-  exception text is in the service journal (`journalctl -u auditor`, membership of `adm` or
-  `systemd-journal` needed). Nothing in the intake can see it, by design: the harness reads the
-  box's results, it does not read the box. Read on 2026-11-04, every one of them was the executor's
+  exception text is in the service journal. Every team account on the server has sudo, so
+  `sudo journalctl -u auditor --since "<start>" --until "<end>" --no-pager` shows it (without
+  sudo the journal looks empty, because the accounts are not in `adm` or `systemd-journal`).
+  Nothing in the intake can see it, by design: the harness reads the box's results, it does not
+  read the box, and the box does not send exception text out, because anything that leaves the
+  box is a possible leak of the audited data. Read on 2026-11-04, every one of them was the executor's
   `model hit max_tokens before answering (reasoning tokens: 31997)`: gemma spent the whole 32000
   budget thinking and never answered. Three in 86 on the small bundles, then five in the first 77
   cases of the F folders (about 100K tokens a bundle). A bigger budget is not the fix (the sweeps
   showed that); the chunked query is, and this says it is needed well below the context window.
+- `stage input failed` on case after case: the provider is refusing every call, and the scope
+  check is simply the first call of an audit. Two causes so far, both only in the journal. The
+  in-flight budget (below), which clears after 120 s. And the shared OpenRouter key's spending
+  limit: on 2026-11-19 the key reached its $100 lifetime limit seven minutes into a seven-model
+  sweep, and 38 of the 70 audits failed with `Key limit exceeded (total limit)` (37 at the input
+  stage, one at the query stage) until the sweep ended. The key has had no limit since that day.
+  The box reports no cost and a batch records none; the key's total on OpenRouter is the only
+  meter, and every user of the server spends on the same key.
 
 Nine folders at once (the evening of 2026-11-04, 183 cases) worked without incident: nine
 invocations in the background, nine requests open in the box, the server idle. Wall-clock was 3 h
