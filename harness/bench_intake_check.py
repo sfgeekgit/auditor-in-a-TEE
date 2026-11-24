@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Offline checks for the benchmark intake: the egress filter on fixtures, the schema preflight on every
-committed schema, and that the author's texts land in the filled plan byte for byte. No box call, no cost.
+committed schema, that the author's texts land in the filled plan byte for byte, and pointers.txt (parts
+shared between folders). No box call, no cost.
 
     python3 bench_intake_check.py            # prints one line per check, exits nonzero on the first failure
 
 Plain asserts, not a test framework: this is run by hand before the first live batch and after any change
 to plan_bench.yaml or bench_intake.py.
 """
-import json, sys
+import json, shutil, sys, tempfile
 from pathlib import Path
 
 import yaml
@@ -125,4 +126,60 @@ check(f"a sweep fills a valid three-step plan for each of the {len(bi.MODELS)} m
 check("the box's MODELS table parses, every row has openrouter, always_thinks, context",
       len(bi.MODELS) >= 1 and all(set(m) == {"openrouter", "always_thinks", "context"} for m in bi.MODELS.values()))
 check("--help lists every model", all(name in bi.help_text() for name in bi.MODELS))
+
+# --- pointers.txt: parts that live in another folder are copied into the batch copy
+with tempfile.TemporaryDirectory() as tmp:
+    tmp = Path(tmp)
+
+    def resolved(name, pointers, own=()):
+        """A test folder holding the files in `own` (copied from HARD) and this pointers.txt, copied to a batch
+        the way main does it. Returns (the batch copy, what resolve_pointers said)."""
+        folder = tmp / name
+        folder.mkdir()
+        for f in own:
+            shutil.copy(HARD / f, folder / f)
+        (folder / "pointers.txt").write_text(pointers, encoding="utf-8")
+        batch = tmp / (name + "-batch")
+        shutil.copytree(folder, batch)
+        return batch, bi.resolve_pointers(folder, batch)
+
+    # the same data under a different agreement: everything but the agreement is shared
+    here_to_hard = "../" * len(tmp.parts) + str(HARD).lstrip("/")
+    shared = [f for f in bi.REQUIRED if f != "audit_agreement.txt"]
+    batch, err = resolved("variant", "# shared with the hard benchmark\n\n"
+                          + "".join(f"{f} = {here_to_hard}/{f}\n" for f in shared), own=["audit_agreement.txt"])
+    check("a folder that points to another folder's data resolves and passes the preflight",
+          err is None and bi.preflight(batch, "gemma4-31b") is None)
+    case = bi.read_cases(batch)[0]
+    check("the shared bundles are in the batch copy byte for byte, and pointers.txt stays as the note",
+          (batch / "bundles" / f"{case}.md").read_bytes() == (HARD / "bundles" / f"{case}.md").read_bytes()
+          and (batch / "pointers.txt").exists())
+
+    # one shared file inside a folder that is otherwise the test's own
+    (tmp / "store").mkdir()
+    (tmp / "store" / "revised.md").write_text("revised bundle", encoding="utf-8")
+    (tmp / "own").mkdir()
+    (tmp / "own" / "bundles").mkdir()
+    (tmp / "own" / "bundles" / "a.md").write_text("its own bundle", encoding="utf-8")
+    (tmp / "own" / "pointers.txt").write_text("bundles/b.md = ../store/revised.md\n", encoding="utf-8")
+    shutil.copytree(tmp / "own", tmp / "own-batch")
+    check("a pointer can supply one file beside the folder's own",
+          bi.resolve_pointers(tmp / "own", tmp / "own-batch") is None
+          and (tmp / "own-batch" / "bundles" / "b.md").read_text() == "revised bundle"
+          and (tmp / "own-batch" / "bundles" / "a.md").read_text() == "its own bundle")
+
+    check("no pointers.txt, nothing to do", bi.resolve_pointers(HARD, HARD) is None)
+    check("a missing source is named with its line",
+          (resolved("lost", "\nkeys = ../store/nowhere\n")[1] or "").startswith("pointers.txt line 2: source not found: ../store/nowhere"))
+    check("a part both in the folder and in pointers.txt is an error",
+          "audit_agreement.txt is already in the folder" in (resolved("twice", "audit_agreement.txt = ../store/revised.md\n", own=["audit_agreement.txt"])[1] or ""))
+    check("the same destination on two lines is an error",
+          (resolved("double", "x.md = ../store/revised.md\nx.md = ../store/revised.md\n")[1] or "").startswith("pointers.txt line 2: x.md is already"))
+    check("an absolute source is refused",
+          "the source must be a relative path" in (resolved("absolute", f"bundles = {HARD}/bundles\n")[1] or ""))
+    check("a destination outside the test folder is refused",
+          "the destination must be a path inside the folder" in (resolved("outside", "../x.md = ../store/revised.md\n")[1] or ""))
+    check("a line without '=' is refused", "expected 'destination = source'" in (resolved("garbled", "bundles ../store\n")[1] or ""))
+    check("a pointer cannot lead to a part the other folder only points to",
+          "source not found" in (resolved("chain", "bundles = ../variant/bundles\n")[1] or ""))
 print("all checks passed")

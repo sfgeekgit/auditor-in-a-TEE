@@ -10,11 +10,16 @@ audit_agreement.txt, output_instructions.txt, cases.csv, schema.json, grader.txt
 side files her grader reads. This is the standard way to run audits; see EXTENDING.md, "Benchmark intake",
 for the design and the reasons (pipeline.sh and sweep.sh are deprecated).
 
+A folder may also hold pointers.txt, which names parts that live somewhere else, one per line as
+`destination = source` (`bundles = ../family-01/bundles`), so that folders can share data or instructions
+without holding copies. See resolve_pointers below and EXTENDING.md, "Sharing parts between folders".
+
 One invocation:
-  1. copies the folder into a fresh batch directory bench/<stamp>-<folder>-<model>/ and reads everything
-     from that copy, so the batch is a true record of its inputs;
-  2. checks the copy before any paid call: required files, schema inside the supported subset, a bundle for
-     every case, a known model;
+  1. copies the folder into a fresh batch directory bench/<stamp>-<folder>-<model>/, copies every part named
+     in pointers.txt into that copy, and reads everything from the copy, so the batch is a true record of
+     its inputs;
+  2. checks the copy before any paid call: every pointer, required files, schema inside the supported
+     subset, a bundle for every case, a known model;
   3. per case: fills plan_bench.yaml (her two texts verbatim, her schema as a Python literal), writes an
      ordinary run folder under runs/, calls run_audit.sh, reads the box's results.json, appends one line in
      her results.jsonl format to the batch. After a failed case it waits PAUSE_AFTER_FAILURE seconds before
@@ -120,6 +125,49 @@ def fill_plan(template, name, model, agreement, instructions, schema_text):
                     .replace("{{AGREEMENT}}", block(agreement))
                     .replace("{{OUTPUT_INSTRUCTIONS}}", block(instructions))
                     .replace("{{SCHEMA_LITERAL}}", repr(schema_text)))
+
+
+def resolve_pointers(folder, batch):
+    """Copy every part named in the folder's pointers.txt into the batch copy. None, or one line naming the problem.
+
+    pointers.txt is optional. Each line is `destination = source`: the destination is where the part belongs
+    in this folder (a folder such as bundles, or one file such as bundles/case_07.md), the source is where it
+    really is, relative to the folder as its author wrote it. After this the batch copy is an ordinary
+    complete folder, so preflight, the audits and the grader need to know nothing about pointers.
+
+    Not here, on purpose: following a pointer into a part that another folder only points to (the source
+    must be a real file or folder, so there are no chains), any check that a source stays inside some
+    directory (every author has an account on this server), symbolic links in place of this file (git on
+    Windows checks a link out as a small text file, and a teammate works there), and resolving outside a
+    run. Reasons in EXTENDING.md, "Sharing parts between folders".
+    """
+    listing = batch / "pointers.txt"
+    if not listing.exists():
+        return None
+    for number, line in enumerate(listing.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        where = f"pointers.txt line {number}: "
+        destination, equals, source = (part.strip() for part in line.partition("="))
+        if not (destination and equals and source):
+            return where + "expected 'destination = source'"
+        if destination.startswith("/") or ".." in destination.split("/"):
+            return where + f"the destination must be a path inside the folder: {destination}"
+        if source.startswith("/"):
+            return where + f"the source must be a relative path: {source}"
+        target = batch / destination
+        if target.exists():
+            return where + f"{destination} is already in the folder; a part is either in the folder or in pointers.txt"
+        origin = Path(os.path.normpath(folder / source))
+        if origin.is_dir():
+            shutil.copytree(origin, target)
+        elif origin.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(origin, target)
+        else:
+            return where + f"source not found: {source} (looked at {origin})"
+    return None
 
 
 def preflight(batch, model):
@@ -240,7 +288,7 @@ def main(folder, model="gemma4-31b"):
         sys.exit(f"batch directory exists, not merging into it: {batch}")
     shutil.copytree(folder, batch)
     shutil.copy(HERE / "question_bench.txt", batch / "question.txt")
-    err = preflight(batch, model)
+    err = resolve_pointers(folder, batch) or preflight(batch, model)
     if err:
         shutil.rmtree(batch)
         sys.exit(err)
@@ -295,6 +343,8 @@ Models the box serves (from webapp/dsl_executor.py MODELS):
 
 The folder: bundles/<case>.md, cases.csv, audit_agreement.txt, output_instructions.txt,
 schema.json, grader.txt (slbench-pilot format).
+Optional: pointers.txt, one line per part that lives somewhere else,
+`bundles = ../other-folder/bundles` (path relative to the folder).
 Output: bench/<stamp>-<folder>-<model or sweep>/grade.md (one section per model).
 One sweep at a time: the models share one OpenRouter budget.
 Details: harness/EXTENDING.md, "Benchmark intake"."""

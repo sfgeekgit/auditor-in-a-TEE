@@ -255,6 +255,61 @@ benchmark: a new folder of the same shape runs the day it is committed.
 | `cases.csv` | `case_id,approx_tokens`, no labels | the list of audits |
 | `grader.txt` | the grade command without `--out` | run from her repo root after the audits |
 | `keys/`, `manifest.csv`, `truth.json`, `family.txt`, `prompt.txt` | answer keys and side files | copied along for her grader; the box never sees them |
+| `pointers.txt` (optional) | the parts of this folder that live somewhere else, one line each | each part is copied into the batch copy before the checks; see below |
+| `chunking_hints.txt` (optional) | plain English advice for an audit that reads the data in pieces | a reserved name: nothing reads it yet, it is copied along like any side file |
+
+**Sharing parts between folders (`pointers.txt`).** A folder with neither optional file is a
+complete benchmark and runs as before. A folder may leave a part out and name where it is instead:
+
+```
+bundles   = ../family-01/bundles
+cases.csv = ../family-01/cases.csv
+keys      = ../family-01/keys
+```
+
+One line per part, `destination = source`. The destination is where the part belongs in this
+folder, a path inside it: a folder such as `bundles`, or one file such as `bundles/case_07.md`
+beside bundles the folder holds itself. The source is where the part really is, relative to the
+folder as its author wrote it, with forward slashes; it may be in another benchmark folder or in a
+folder that only stores shared parts (which is not a benchmark and is not given to the command).
+Blank lines and lines starting with `#` are ignored. So the same data under a hundred wordings of
+the agreement is a hundred small folders, each with its own `audit_agreement.txt` and a
+`pointers.txt`, and part of a benchmark is a folder with its own shorter `cases.csv` that points
+to everything else.
+
+The intake copies each part into the batch copy right after copying the folder
+(`resolve_pointers` in `bench_intake.py`), so the preflight, the audits and the grader read an
+ordinary complete folder and know nothing about pointers; `pointers.txt` stays in the batch as the
+note of where the parts came from. Every pointer is checked before any paid call. A mistake stops
+the run, names the line (`pointers.txt line 2: source not found: ...`) and leaves no batch
+directory behind. The mistakes: a line that is not `destination = source`, a destination that is
+absolute or has `..` in it, an absolute source, a source that is not there, and a destination that
+is already in the folder (a part is either in the folder or in `pointers.txt`, never both).
+
+Deliberately not there, do not add:
+
+- *Symbolic links in place of the file.* Git on Windows checks a link out as a small text file
+  unless a developer setting is on, and a teammate builds benchmarks there; a tool would find a
+  file where a folder should be and nothing would say why. A link can also be absolute.
+- *Chains.* The source must be a real file or folder, so a pointer cannot lead to a part that the
+  other folder itself only points to. No code forbids it; the source is simply not found.
+- *A check that a source stays inside some directory.* Every author has an account on this server.
+- *"Like that folder, except ...".* A misspelt file name would silently fall back to the other
+  folder's part, and the run would test something its author did not write.
+- *Resolving outside a run.* A folder that uses pointers is complete only in its batch copy. A
+  tool that does not understand `pointers.txt` reads the batch copy.
+
+A small working example is on this server at `/opt/loyalty/bench-dev/hard-pointers`: two cases of
+`hard`, the folder's own agreement and case list, everything else by pointer (two single bundles,
+the keys folder, four files). It is also the cheap end-to-end check of the intake, a few minutes
+and a few cents on gemma, for use after a change to `bench_intake.py`; it is not a measurement,
+two cases say nothing about a model. Its first run is
+`bench/20261124-161940-hard-pointers-gemma4-31b` (made from a worktree that has since been
+removed, so the absolute paths inside that batch's records lead nowhere; the files are all here).
+
+`chunking_hints.txt` is the place for advice that only matters when the data is read in pieces. It
+is part of the folder format already so that authors can write it, but no code reads it until the
+chunked query exists. Whatever decides the verdict stays in the agreement.
 
 **Where things land.** One *batch directory* per invocation, `bench/<stamp>-<folder>-<model>/`: a
 copy of the whole folder (made first, so the batch records exactly the inputs it used), the fixed
@@ -302,7 +357,7 @@ of her schemas are inside it. Extend the subset with a fixture in `bench_intake_
 real schema needs more; do not implement the standard.
 
 **Checks before a live batch:** `python3 bench_intake_check.py` (filter fixtures, preflight on
-every committed schema, her texts verbatim in the filled plan; no box call). Her 39 recorded raw
+every committed schema, her texts verbatim in the filled plan, `pointers.txt`; no box call). Her 39 recorded raw
 replies from the first box run all pass the filter.
 
 **What the first live batches showed (2026-11-04, gemma4-31b, the folder's own grader each
@@ -313,7 +368,8 @@ minutes on gemma (longer bundles take longer), so a 39-case loyalty folder is ab
 a 16-case policy folder about an hour: start a batch in the background and read the batch's
 `results.jsonl` as it grows. To run part of a folder, copy it and trim `cases.csv`; the intake
 audits only the rows that are there (the 13-case seed-0 and 18-case MC-1 batches were made that
-way, copies under `/opt/loyalty/bench-dev/`). Two kinds of blocked case appeared, six in 86:
+way, copies under `/opt/loyalty/bench-dev/`; since 2026-11-24 a folder with its own `cases.csv`
+and a `pointers.txt` does the same without a copy). Two kinds of blocked case appeared, six in 86:
 
 - `INVALID_OUTPUT: no JSON object in reply` (three, all in `hard`): gemma returned empty content
   with status success, the behaviour the sweeps saw. One of the three had completed in the seed-0
