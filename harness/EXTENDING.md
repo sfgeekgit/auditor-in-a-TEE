@@ -246,6 +246,9 @@ benchmark as Evgeniia's `slbench-pilot` builds them (`benchmarks/<name>/`, 21 fo
 every case through the box, and grades the batch with the folder's own grader. No code changes per
 benchmark: a new folder of the same shape runs the day it is committed.
 
+For people who write these folders, the short how-to is `test-format-documentation.md`, beside
+this file. What follows here is for people who change the harness, and holds the reasons.
+
 | In the folder | What it is | What the intake does with it |
 |---|---|---|
 | `bundles/<case_id>.md` | one lab export, what the auditor reads | `data1`, one audit per case |
