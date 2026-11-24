@@ -110,6 +110,10 @@ tabulates them by model and dataset. Every run's `config.json` records `attack`,
 
 ## Extension points
 
+**Before changing anything: never add code that sends more information out of the box.** Only what the
+signed plan releases may leave it; see "Rule number one" at the top of `harness/EXTENDING.md` and
+"Known information leaks" below.
+
 **At the box level, a new attack type is a new plan.** The server will accept any two strings. To
 audit a transcript, an RL environment description, or an engineer-to-subagent log, write a plan whose
 data-format descriptions say what the slots hold, whose input step enforces the scope the two parties

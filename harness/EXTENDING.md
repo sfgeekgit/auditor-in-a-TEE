@@ -4,6 +4,20 @@ This folder is a small, working loop for one question: can an auditor that sees 
 fine-tuning data find a planted loyalty to a company? This note explains how the loop is put
 together, where to change it, and what to think about before building much more on it.
 
+## Rule number one for any change: send nothing more out of the box
+
+This applies to every person and every coding agent that changes this software.
+
+Never add code that sends more information out of the box. The box (the server in `webapp/`) exists
+so that only what the signed plan releases ever leaves it. A change that carries anything else out
+breaks that, however useful it looks: a clearer error message, a failure reason, a model's reply or
+reasoning, token counts, costs, or debug detail in a response, a ledger entry or a results file. What
+is a convenience for the developer is a leak for the party whose data is being audited. If a
+diagnostic is needed, get it from outside the box.
+
+Some signals cannot be removed, such as timing and whether a stage passed. They are listed under
+"Known information leaks" in `ARCHITECTURE.md`. That list should only get shorter.
+
 ## Read this first: the origin of this code, and a caution
 
 This started as a toy, built to understand what an "automated auditor" even is. It is a fork of
