@@ -153,6 +153,23 @@ Shared machinery that already generalises: the run folder layout, `status.json`,
   an installed CLI without it drops the field before hashing and the plan hash no longer matches.
 - Python steps are trusted code running in the server process; a plan author can do anything.
 
+## Known information leaks
+
+The aim is that nothing about the audited data leaves the box except what the signed plan releases.
+A check of the whole codebase for leaked signals is planned and has not been run as of 2026-11-24;
+it is on the to-do list. Known so far:
+
+- Failure detail. A blocked run shows which stage failed, the titles of the failed steps and, for a
+  filter refusal, which part of the schema the reply broke.
+- Service log. Exception text and reasoning-token counts are written to the server's journal.
+- Appeal summary. The box writes a model-generated summary line into the ledger, outside any plan step.
+- Missing key. With no API key a model step returns its prompt, data included, as a successful output.
+- Timing and sizes. How long each stage took and how large each request and reply was are visible.
+- Results address. The box returns the query step's output before the egress filter has passed it;
+  only the web page hides it. One view: a hosting matter, since a real deployment would not expose
+  that address. Another: a code matter, since a party to the audit can ask the box directly. Not
+  settled.
+
 ## Where things live on the shared box
 
 `/opt/loyalty/auditor-in-a-TEE/` is the repo, group `loyalty`. The service runs as user `auditor` from
