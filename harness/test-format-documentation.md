@@ -38,4 +38,4 @@ The harness copies shared parts into the batch folder under their destination na
 
 Use `chunking_hints.txt` for plain-English advice that will help when the evidence is read in pieces. For example: “An exception may appear in a later thread. Keep the thread ID and effective date with the passage it explains.”
 
-Write hints that apply across chunking methods. The person running the test chooses the method. If a rule changes the verdict, put it in `audit_agreement.txt` so it applies to every run.
+Write hints that apply however the evidence is chunked. How a test is chunked will be declared in the test folder, in one more optional file that is not defined yet. A folder without that file runs in one pass, as today. If a rule changes the verdict, put it in `audit_agreement.txt` so it applies to every run.

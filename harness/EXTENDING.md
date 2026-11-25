@@ -314,6 +314,13 @@ removed, so the absolute paths inside that batch's records lead nowhere; the fil
 is part of the folder format already so that authors can write it, but no code reads it until the
 chunked query exists. Whatever decides the verdict stays in the agreement.
 
+How a folder is chunked will be declared in the folder too, in one more optional file (decided
+2026-11-25; its name and form are not settled, and nothing reads it yet). It will hold one choice
+each for splitting, reading and recombining. A folder without it runs in one pass, as today, and
+the same test chunked another way is a second folder that points to the first. Deliberately not
+planned, do not add: a command-line flag that picks or overrides the way of chunking (one setting
+would have two sources), and named methods that bundle the three choices.
+
 **Where things land.** One *batch directory* per invocation, `bench/<stamp>-<folder>-<model>/`: a
 copy of the whole folder (made first, so the batch records exactly the inputs it used), the fixed
 request as `question.txt`, `results.jsonl` in her format (one line per case, `auditor` =
