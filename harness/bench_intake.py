@@ -5,6 +5,8 @@
     python3 bench_intake.py <benchmark folder> sweep        # every model Tinfoil serves, side by side
     python3 bench_intake.py <benchmark folder> <model> --repeats 5 --reasoning high --max-tokens 128000
     python3 bench_intake.py <benchmark folder> <model> --dry-run    # every check, no audit, no cost
+    python3 bench_intake.py <folder> <folder> ... [model]   # several tests, one after another; let the shell pick
+                                                            # them: bench-dev/jiaming-promoted-f0*  benchmarks/*  f{01..30}
     python3 bench_intake.py --help                          # usage and the served models
 
 The folder is one of Evgeniia's built benchmarks (slbench-pilot, benchmarks/<name>/): bundles/<case_id>.md,
@@ -410,12 +412,69 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
     return 0 if sum(completed.values()) == len(cases) * repeats * len(models) and grader.returncode == 0 else 1
 
 
+def run_set(paths, model, dry_run=False, **settings):
+    """Several test folders with one command: check every folder, then run them one after another.
+
+    Each folder is run exactly as if it had been given alone, so each has its own batch directory and
+    its own grader report; nothing is combined across folders. The list is fixed when the command
+    starts. Plain files in it are skipped, because a shell pattern such as benchmarks/* also matches
+    a README. Before the first paid call every folder gets the checks of a dry run. A folder that
+    fails one is skipped and named with the reason, and the others run: a pattern often matches a
+    directory that is not a test, or somebody's half-made folder, and that must not stop the set.
+    The skipped folders are named again in the closing line and make the exit status 1.
+    """
+    folders = [Path(p) for p in paths if not Path(p).is_file()]
+    for p in paths:
+        if Path(p).is_file():
+            print(f"skipped, a file and not a test folder: {p}", flush=True)
+    if not folders:
+        sys.exit("no test folder among the paths given")
+    for f in folders:
+        if not f.is_dir():
+            sys.exit(f"not a directory: {f} (and not a model either; --help lists the models)")
+    names = [f.resolve().name for f in folders]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:   # results are told apart by folder name, so a set cannot hold the same name twice
+        sys.exit("two folders in the set have the same name: " + ", ".join(twice))
+    if len(folders) == 1 and not dry_run:
+        return main(folders[0], model, **settings)   # one folder: exactly as before, its own checks stop it
+    skipped = []
+    for f in folders:
+        try:
+            main(f, model, dry_run=True, **settings)   # leaves by sys.exit(reason) when a check fails
+        except SystemExit as stop:
+            skipped.append(f.name)
+            print(f"SKIPPED {f.name}: {stop.code}", flush=True)
+    good = [f for f in folders if f.name not in skipped]
+    note = f"; skipped, failed a check: {', '.join(skipped)}" if skipped else ""
+    if dry_run or not good:
+        print(f"{'dry run' if dry_run else 'nothing to run'}: {len(good)} of {len(folders)} folders passed the checks{note}", flush=True)
+        return 1 if skipped else 0
+    print(f"{len(good)} of {len(folders)} folders passed the checks{note}; running them one after another", flush=True)
+    failed = [f.name for f in good if main(f, model, **settings) != 0]
+    print(f"set finished: {len(good)} folders run, {len(good) - len(failed)} with every audit answered and graded"
+          + (f"; not complete: {', '.join(failed)}" if failed else "") + note, flush=True)
+    return 1 if failed or skipped else 0
+
+
 HELP = """Run a benchmark folder through the box, one audit per case, graded by the folder's own grader.
 
   python3 bench_intake.py <benchmark folder> [model]   # one model (default gemma4-31b)
   python3 bench_intake.py <benchmark folder> sweep     # every model below that Tinfoil serves, side by side
+  python3 bench_intake.py <folder> <folder> ... [model]   # several tests, one after another
 
-Flags, after the folder and the model. They describe the auditor and apply to every case:
+Several tests with one command: give the folders, then the model. Let the shell pick them:
+  python3 bench_intake.py /opt/loyalty/bench-dev/jiaming-promoted-f0* deepseek-v4-1-flash   # a name pattern
+  python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/* gemma4-31b    # every test in a directory
+  python3 bench_intake.py tests/f{{01..30}} gemma4-31b                            # a numbered range
+  python3 bench_intake.py $(cat my-list.txt) gemma4-31b                         # a list kept in a file
+Add --dry-run first to see which folders a pattern matched and to check them all, at no cost.
+Every folder is checked before the first audit. One that fails a check is skipped and named
+with the reason, and the rest run. Each folder gets its own batch folder and report.
+The model and the flags apply to every folder alike. Files that a pattern matches are skipped.
+`sweep` as the model runs every folder on all the Tinfoil-served models: seven times the audits.
+
+Flags, after the folders and the model. They describe the auditor and apply to every case:
   --repeats N       audit every case N times in this one batch; results.jsonl tells the
                     audits apart by `repeat` (0 .. N-1). Default 1.
   --reasoning X     the audit step's reasoning: off, low, medium, high, or on (the model's
@@ -459,9 +518,8 @@ if __name__ == "__main__":
         if int(text) < 1:
             raise argparse.ArgumentTypeError("must be 1 or more")
         return int(text)
-    ap = argparse.ArgumentParser(add_help=False, usage="bench_intake.py <benchmark folder> [model] [flags]   (--help for all of it)")
-    ap.add_argument("folder")
-    ap.add_argument("model", nargs="?", default="gemma4-31b")
+    ap = argparse.ArgumentParser(add_help=False, usage="bench_intake.py <benchmark folder> [more folders] [model] [flags]   (--help for all of it)")
+    ap.add_argument("paths", nargs="+")   # one or more test folders, then optionally the model
     ap.add_argument("--repeats", type=count, default=1)
     ap.add_argument("--reasoning", choices=REASONING, default="on")
     ap.add_argument("--max-tokens", type=count, default=QUERY_MAX_TOKENS)
@@ -469,4 +527,9 @@ if __name__ == "__main__":
     ap.add_argument("--provider")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
-    sys.exit(main(a.folder, a.model, a.repeats, a.reasoning, a.max_tokens, a.dry_run, a.temperature, a.provider))
+    # The last word is the model if it names one; a folder is never mistaken for a model, because
+    # a model name is taken as a model only after at least one folder.
+    named = len(a.paths) > 1 and (a.paths[-1] in MODELS or a.paths[-1] == SWEEP)
+    sys.exit(run_set(a.paths[:-1] if named else a.paths, a.paths[-1] if named else "gemma4-31b", a.dry_run,
+                     repeats=a.repeats, reasoning=a.reasoning, max_tokens=a.max_tokens,
+                     temperature=a.temperature, provider=a.provider))

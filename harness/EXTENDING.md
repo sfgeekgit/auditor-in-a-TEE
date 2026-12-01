@@ -523,7 +523,67 @@ returned `INVALID` on all four**, i.e. it judged the fixed request in `question_
 scope against the step-zero constitution. It had never run the intake before; it passed the older
 `plan.yaml` scope check in the sweeps. Not a sweep bug: the plan's scope step and that model
 disagree, and the box shows no reasoning, so the cause is not visible from here. Until that is
-looked at, gpt-oss's section of a sweep is empty.
+looked at, gpt-oss's section of a sweep is empty. (Looked at and fixed on 2026-12-01: the cause
+was the wording of the scope check, see "`blocked: INVALID` on a request that is fine" above.)
+
+**Several tests with one command** (added 2026-12-01). Give the folders, then the model, then
+the flags:
+
+```
+python3 bench_intake.py <folder> <folder> ... [model] [flags]
+```
+
+Nobody is meant to type the folders one by one. The shell picks them, and the intake only ever
+sees a plain list of folders:
+
+```
+python3 bench_intake.py /opt/loyalty/bench-dev/jiaming-promoted-f0* deepseek-v4-1-flash   # a name pattern
+python3 bench_intake.py /opt/loyalty/slbench-pilot/benchmarks/* gemma4-31b    # every test in a directory
+python3 bench_intake.py tests/f{01..30} gemma4-31b --repeats 3                # a numbered range
+python3 bench_intake.py $(cat my-list.txt) gemma4-31b                         # a list kept in a file
+python3 bench_intake.py /opt/loyalty/bench-dev/hard-* --dry-run               # see what a pattern matched, free
+```
+
+What it does: skips plain files among the paths (a pattern such as `benchmarks/*` also matches
+the README there) and says so; refuses a path that is not a directory and two folders with the
+same name; gives every folder the checks of a dry run before the first paid call; skips each
+folder that fails one, printing `SKIPPED <folder>: <reason>`; then runs the others one after
+another, each exactly as if it had been given alone, and prints one closing line that names the
+folders that did not complete and, again, the skipped ones. The exit status is 0 only if no
+folder was skipped and every folder completed. A single folder given alone behaves as it always
+did: its failed check ends the command with the reason. The last word is taken as
+the model only if it names one and at least one folder comes before it; without a model the
+default is gemma, as for one folder. `sweep` as the model runs every folder on every
+Tinfoil-served model, seven times the audits, which is why the examples above name one model.
+
+Why it is this and nothing more. A test is one folder, complete in itself, and a set of tests is
+a plain list of folders (the test format spec and the chunking decisions both rest on that), so
+there is nothing to design beyond accepting the list. The model and the flags say how to run and
+apply to every folder alike; nothing about one test is on the command line. The folders run one
+after another and not at once, because two sweeps at once double the load on the shared
+OpenRouter key (see the in-flight budget above). The set is fixed when the command starts, so a
+folder added later is not picked up halfway. Each folder keeps its own batch directory and its
+own `grade.md`: results are told apart by folder name, which is why names must differ within a
+set, and nothing is combined across folders. Why everything is checked first: one broken folder
+in the middle of a long set would otherwise show up hours in. Why a broken folder is skipped and
+does not stop the set (the first version stopped, changed the same day before anyone used it): a
+pattern such as `bench-dev/*` matches whatever is there, including a directory that is not a
+test and somebody else's half-made folder, and the command would be useless if those blocked it.
+It is the same rule as for cases: a failure is recorded and the run continues.
+
+Deliberately not built: a file format for sets (the shell reads a list from a file already), a
+directory that stands for the tests inside it (`dir/*` says the same and keeps the rule that
+every path given is one test), "the N newest folders" (the set would change under the person
+running it), running folders in parallel, and a report across folders. Tests stay where they
+are: folders side by side in any directory, no test inside another. To make sets easy to pick,
+give tests that belong together a common name prefix.
+
+First run (2026-12-01, not a measurement): `hard-pointers` and `jiaming-smoke` on gemma with one
+command: both checked, then run in turn, 2 of 2 and 1 of 2 answered (the missing one is gemma
+using all 64000 tokens to think on a bundle of about 27000 tokens), the closing line naming
+`jiaming-smoke` as not complete. Then `hard-pointers` with a directory that is not a test and a
+README: the file skipped, the directory `SKIPPED` with its missing files listed, `hard-pointers`
+2 of 2, exit status 1.
 
 **Flags: the auditor's settings** (added 2026-12-01). Four flags follow the folder and the model:
 
@@ -591,8 +651,8 @@ does not serve gemma, 0 of 2 at stage input, OpenRouter's 404 "No allowed provid
 for the selected model"; no flags, 2 of 2, both fields null in the plan and in `batch.json`.
 
 **Not here, on purpose.** No retry, no resume, no aggregation across batches (a second model
-outside a sweep is a second invocation; two batch directories are easy to read side
-by side), no flag for anything about a single test, no default provider and no list of providers kept
+outside a sweep is a second invocation, and several folders with one command are still one batch
+directory each; two batch directories are easy to read side by side), no flag for anything about a single test, no default provider and no list of providers kept
 here (see the plan fields above), no flag that copies the settings of an earlier batch (repeat
 the flags; `batch.json` has them), no summary table of our own on top of her `grade.md`, no switch
 on folder kind (the folder names its grader), no size cap, no environment variables (her clone's

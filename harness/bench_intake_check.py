@@ -153,6 +153,30 @@ check("preflight refuses a provider that is not a slug", "not an OpenRouter prov
 check("preflight refuses a temperature outside 0 to 2", "outside 0 to 2" in (bi.preflight(HARD, "gemma4-31b", temperature=3) or ""))
 check("--help lists every model", all(name in bi.help_text() for name in bi.MODELS))
 
+# --- several folders with one command (dry runs only: nothing is sent to the box)
+def set_exit(*paths, **kw):
+    try:
+        return bi.run_set([str(p) for p in paths], "gemma4-31b", dry_run=True, **kw)
+    except SystemExit as e:
+        return e.code
+BENCHMARKS = bi.SLBENCH_REPO / "benchmarks"
+check("a set of two folders passes a dry run", set_exit(HARD, BENCHMARKS / "MC-1") == 0)
+check("a file among the paths is skipped, as a shell pattern would give it", set_exit(HARD, BENCHMARKS / "README.md") == 0)
+check("the same folder name twice is refused", "same name" in str(set_exit(HARD, str(HARD) + "/")))
+check("a path that is not a directory is refused", "not a directory" in str(set_exit(HARD, BENCHMARKS / "no-such-test")))
+import contextlib, io
+def set_says(*paths, **kw):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = set_exit(*paths, **kw)
+    return code, out.getvalue()
+code, said = set_says(HARD, BENCHMARKS, BENCHMARKS / "MC-1")
+check("a folder that fails a check is skipped with the reason, and the others pass",
+      "SKIPPED benchmarks: missing from the benchmark folder" in said and "2 of 3 folders passed the checks" in said)
+check("...and a skipped folder makes the exit status 1", code == 1)
+code, said = set_says(HARD, BENCHMARKS / "MC-1", temperature=3)
+check("the flags reach every folder of a set", said.count("--temperature 3") == 2 and code == 1)
+
 # --- pointers.txt: parts that live in another folder are copied into the batch copy
 with tempfile.TemporaryDirectory() as tmp:
     tmp = Path(tmp)

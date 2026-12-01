@@ -254,14 +254,17 @@ Earlier sweeps:
 
 ### Benchmark intake (the standard way to run audits)
 
-`harness/bench_intake.py <benchmark folder> [model]` runs any of Evgeniia's built benchmark
+`harness/bench_intake.py <benchmark folder> [more folders] [model]` runs any of Evgeniia's built benchmark
 folders (`slbench-pilot/benchmarks/<name>/`: bundles, her agreement and reply schema as files, her
 grader named in the folder) through the box, one audit per case, and grades the batch with the
 folder's own grader. Her texts go into the plan word for word; the egress filter checks each reply
 against the folder's `schema.json`. A folder can share parts with another (the same data under a
 different agreement, say) through an optional `pointers.txt` in place of a copy. `sweep` in place
 of the model runs every model Tinfoil serves side by side
-into one batch, and the grader's `grade.md` then has a section per model. Flags set the
+into one batch, and the grader's `grade.md` then has a section per model. Several folders can be given
+with one command, and the shell picks them (`bench-dev/jiaming-promoted-f0*`, `benchmarks/*`,
+`f{01..30}`): every folder is checked first, then they run one after another, each with its own
+batch directory and report. Flags set the
 auditor for a run: `--repeats N` (several audits of every case in one batch), `--reasoning`,
 `--max-tokens`, `--temperature`, `--provider` (pin the run to one OpenRouter host, no fallback),
 and `--dry-run` (every check, no audit, no cost). Three closed frontier models
