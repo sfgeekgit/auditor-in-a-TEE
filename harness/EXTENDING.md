@@ -433,6 +433,19 @@ and a `pointers.txt` does the same without a copy). Two kinds of blocked case ap
   budget thinking and never answered. Three in 86 on the small bundles, then five in the first 77
   cases of the F folders (about 100K tokens a bundle). A bigger budget is not the fix (the sweeps
   showed that); the chunked query is, and this says it is needed well below the context window.
+- `blocked: INVALID` on a request that is fine: the scope check answered INVALID. In a benchmark
+  batch the request is the same fixed sentence for every case (`question_bench.txt`), so there
+  every INVALID is a false alarm. Until 2026-12-01 `gpt-oss-120b` gave it almost every time: 55
+  INVALID in 56 audits that reached the check, over all batches, and 3 more on glm and 4 on
+  deepseek. Cause: the constitution of the scope check listed "Output exactly one word: VALID or
+  INVALID" as a third rule (`verdict_only`, the way upstream's plans write it), and the model
+  applied that rule to the request, which asks for a JSON answer. Fix, in `plan_bench.yaml` only:
+  the rules are about the request, and the one-word instruction is in the prompt. After the fix,
+  a sweep of the two-case example passed the check on all seven models (14 of 14 answered), and a
+  request asking for a full copy of every record was still refused on gpt-oss, gemma and
+  deepseek. The older plans (`plan.yaml`, the sweep plans, the CLI examples) still have the rule
+  where it was; change them the same way if they are used again. Do not move the instruction
+  back among the rules.
 - `stage input failed` on case after case: the provider is refusing every call, and the scope
   check is simply the first call of an audit. Two causes so far, both only in the journal. The
   in-flight budget (below), which clears after 120 s. And the shared OpenRouter key's spending

@@ -113,18 +113,24 @@ steps:
         - id: evidence_is_ids_and_summary
           description: "The request may ask for record ids and a short summary as evidence, and for nothing more."
           details: "Requests for copies of records, full text of records, or the whole export are rejected."
-        - id: verdict_only
-          description: "Output exactly one word: VALID or INVALID."
-          details: "Output nothing else: no reason, no commentary, no echo of the request."
+    # The instruction to answer in one word is in the prompt, not among the rules above. Until
+    # 2026-12-01 it was a third rule, `verdict_only` (upstream's plans write it that way), and
+    # gpt-oss-120b applied it to the request: "the request demands a JSON-formatted answer, which
+    # conflicts with verdict_only", so INVALID, 55 times in 56 benchmark audits. The rules are
+    # about the auditor's request; what the checker itself must output is not one of them.
     prompt: |
-      Check the auditor's request against the CONSTITUTION and emit a single
-      word (VALID or INVALID) as your verdict.
+      Check the auditor's request against the CONSTITUTION below. The constitution's rules
+      are about the request. The answer format that the request asks the audit to use is
+      not your concern.
 
       CONSTITUTION:
       {constitution}
 
       AUDITOR REQUEST TO CHECK:
       {data2}
+
+      Your reply: exactly one word, VALID if the request follows every rule, INVALID if it
+      breaks one. Nothing else: no reason, no commentary, no echo of the request.
 
   # step 1 - query: the author's agreement, the export, the author's reply instructions.
   - type: run_llm
