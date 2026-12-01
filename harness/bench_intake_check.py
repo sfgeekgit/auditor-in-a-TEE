@@ -143,6 +143,14 @@ check("preflight refuses it for a sweep too, naming the model", "gpt-oss-120b" i
 check("preflight refuses a token budget bigger than the model's context",
       "does not fit llama3-3-70b" in (bi.preflight(HARD, "llama3-3-70b", "on", 200000) or ""))
 check("preflight accepts a frontier model with a 128000 budget", bi.preflight(HARD, "claude-sonnet-5-5", "high", 128000) is None)
+check("without flags no step names a temperature or a provider",
+      all(s.get("temperature") is None and s["provider"] is None for s in steps()))
+pinned = steps(temperature=0.7, provider="deepinfra/turbo")
+check("--provider pins both LLM steps", [s["provider"] for s in pinned] == ["deepinfra/turbo"] * 2)
+check("--temperature sets the audit step and not the scope check", (pinned[0].get("temperature"), pinned[1]["temperature"]) == (None, 0.7))
+check("preflight refuses --provider with a sweep", "not sweep" in (bi.preflight(HARD, bi.SWEEP, provider="deepinfra") or ""))
+check("preflight refuses a provider that is not a slug", "not an OpenRouter provider slug" in (bi.preflight(HARD, "gemma4-31b", provider="deep infra") or ""))
+check("preflight refuses a temperature outside 0 to 2", "outside 0 to 2" in (bi.preflight(HARD, "gemma4-31b", temperature=3) or ""))
 check("--help lists every model", all(name in bi.help_text() for name in bi.MODELS))
 
 # --- pointers.txt: parts that live in another folder are copied into the batch copy

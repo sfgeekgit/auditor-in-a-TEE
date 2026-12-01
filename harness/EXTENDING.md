@@ -108,6 +108,21 @@ or `on` for the model's default effort; unset follows the service's `LLM_REASONI
 with one word in 20 tokens, so it says `reasoning: off`; with reasoning on it would spend the
 budget thinking and never emit the verdict. The output filter is Python and never calls a model.
 
+Two more optional fields on an LLM step, both signed with the plan (added 2026-12-01):
+`temperature:` (0 to 2; unset follows the service's `LLM_TEMPERATURE`, which is 0) and
+`provider:` (an OpenRouter provider slug such as `deepinfra` or `deepinfra/fp8`). With
+`provider:` the box asks OpenRouter for that host only and forbids fallback, so the call fails
+when the host is down, rate-limited or does not serve the model; it never moves to another host.
+Without it OpenRouter picks a host, possibly a different one for every call. Why the field
+exists: hosts of one open model differ (gemma had eighteen on 2026-12-01, at bf16, fp8 and fp4
+quantization and context sizes from 65536 to 262144), so two runs are the same experiment only if
+they used the same host. Why it is a plan field and not a record of what was used: which host
+served a call is known only inside the box, and the box does not release it (RULE NUMBER ONE).
+Naming the host beforehand is the only way for anyone outside to know it. The slugs for a model
+are the `tag` values in `https://openrouter.ai/api/v1/models/<openrouter id>/endpoints`, a public
+list that needs no key. Do not add a table of preferred hosts to the box or the harness: hosts
+come and go, and a default that changes quietly is what the field is there to prevent.
+
 Why the query step reasons: a benchmark of 39 synthetic record exports showed reasoning catches
 loyalties whose evidence is spread over several records, and removes false accusations, at the
 price of minutes instead of seconds per audit. The audit is the point of the box, so it gets
@@ -147,7 +162,8 @@ attempts). The 25-poison and clean sets finish in about a minute. What the two m
   not record reasoning tokens for calls that succeed.
 
 Why temperature 0: an audit result should be reproducible by rerunning the same plan on the
-same data. Raise it only to sample several independent answers and vote.
+same data. Raise it only to sample several independent answers and vote, or to match a run made
+elsewhere at another value; a step's `temperature:` does that for one plan without touching the service.
 
 **Which model.** Each LLM step's `model:` picks it, and nothing else can: the model is part of the
 signed plan. Names are Tinfoil's ids, as in upstream's plans, and the table `MODELS` in
@@ -345,7 +361,7 @@ request as `question.txt`, `results.jsonl` in her format (one line per case, `au
 `box:<model>`, `repeat` 0 unless `--repeats` is given, `output` parsed or `null` with an `error`),
 her grader's `grade.md`, `report.json`, its stderr in `grader.log`, and `batch.json` (folder, her
 commit and branch, model, grader command, counts, run folder names, and the settings of the run:
-`repeats`, `reasoning`, `max_tokens`, `not_on_tinfoil`). Plus one ordinary run folder per case under `runs/`
+`repeats`, `reasoning`, `max_tokens`, `temperature`, `provider`, `not_on_tinfoil`). Plus one ordinary run folder per case under `runs/`
 (`<stamp>-bench-<folder>-<model>-<case_id>`) with the existing run record and three more fields,
 `benchmark`, `benchmark_commit`, `grader`; `runs.sh list|dir` work, `show` has no report to show.
 Grading reads only the batch directory, never other runs. Exit status is nonzero if any case did
@@ -511,6 +527,16 @@ python3 bench_intake.py <folder> claude-sonnet-5-5 --dry-run
 - `--reasoning off|low|medium|high|on` sets the audit step's reasoning; `on`, the default, is the
   model's own default effort. The scope check keeps its own setting.
 - `--max-tokens N` sets the audit step's token budget, default 64000. Thinking counts against it.
+- `--temperature T` sets the audit step's `temperature:`, 0 to 2. Without it the field is null and
+  the box uses its own default, 0. The scope check always runs at the box's default: it is a
+  one-word verdict and should be as stable as it can be.
+- `--provider SLUG` writes `provider:` into both LLM steps, so the whole run is on one host and
+  fails where that host fails. One model per command: a slug belongs to one model's hosts, so the
+  flag is refused with `sweep`. Without it the field is null and `batch.json` says `"provider":
+  null`, which means not pinned and not known. The intake checks only the form of the slug, not
+  whether the host exists or serves the model: a wrong slug shows as every case failing at stage
+  input. To rerun a batch on the same host, give the same flag; `batch.json` of the earlier batch
+  holds the slug.
 - `--dry-run` does everything a real run does before its first paid call (pointers, the folder
   checks, the checks on the flags, filling the plan for every model), prints what would run, and
   stops. It sends nothing to the box and leaves no batch directory.
@@ -520,8 +546,8 @@ They belong with the model, which is also on the command line, and they apply to
 the folder alike. Nothing about a single test is a flag, and a variation of a test is another
 folder (see "Sharing parts between folders"); the way a test is chunked will be declared in the
 folder for the same reason. Why they exist: the red team compares box results with its own local
-runs, which use fixed settings and several audits per attack. Reasoning and the budget are written
-into the plan, so they are signed with it, and all four are recorded in `batch.json` and in each
+runs, which use fixed settings and several audits per attack. Reasoning, the budget, the
+temperature and the provider are written into the plan, so they are signed with it, and all the flags are recorded in `batch.json` and in each
 run's `config.json`. Checked before any paid call: `--reasoning off` is refused for a model that
 cannot stop thinking, and a budget is refused if it is as large as the model's whole context. Not
 checked: whether the bundle plus the budget fits the context (a case that is too large fails with
@@ -535,11 +561,27 @@ not a measurement): each frontier model 2 of 2 answered at the defaults; Sonnet 
 batches of that night, 0 of 2 each, are the frontier models before they were marked
 `always_thinks`: the scope check asked for reasoning off and OpenRouter refused the call.
 
+First runs with `--provider` and `--temperature` (2026-12-01, same example on gemma, not a
+measurement): pinned to `deepinfra/fp8`, 2 of 2 answered; pinned to `parasail/fp8` at temperature
+0.7, 1 of 2, the other `blocked: stage query failed` because that host answered 429, rate-limited
+(the journal names the host, and the call did not move to another one, which is the point of the
+pin and also its price: a pinned run fails where its host fails); pinned to `anthropic`, which
+does not serve gemma, 0 of 2 at stage input, OpenRouter's 404 "No allowed providers are available
+for the selected model"; no flags, 2 of 2, both fields null in the plan and in `batch.json`.
+
+First runs with `--provider` and `--temperature` (2026-12-01, same example on gemma, not a
+measurement): pinned to `deepinfra/fp8`, 2 of 2 answered; pinned to `parasail/fp8` at temperature
+0.7, 1 of 2, the other `blocked: stage query failed` because that host answered 429, rate-limited
+(the journal names the host, and the call did not move to another one, which is the point of the
+pin and also its price: a pinned run fails where its host fails); pinned to `anthropic`, which
+does not serve gemma, 0 of 2 at stage input, OpenRouter's 404 "No allowed providers are available
+for the selected model"; no flags, 2 of 2, both fields null in the plan and in `batch.json`.
+
 **Not here, on purpose.** No retry, no resume, no aggregation across batches (a second model
 outside a sweep is a second invocation; two batch directories are easy to read side
-by side), no flag for anything about a single test, no temperature or provider flag (both would
-need a change to the box: temperature is a setting of the service, and the box sends no provider
-preference), no summary table of our own on top of her `grade.md`, no switch
+by side), no flag for anything about a single test, no default provider and no list of providers kept
+here (see the plan fields above), no flag that copies the settings of an earlier batch (repeat
+the flags; `batch.json` has them), no summary table of our own on top of her `grade.md`, no switch
 on folder kind (the folder names its grader), no size cap, no environment variables (her clone's
 path is a constant at the top of the file), no change to the box or its venv. Her grader commands
 say `python`, which this server does not have on PATH, so the intake runs them with its own

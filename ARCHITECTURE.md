@@ -51,7 +51,9 @@ Fixed by the server (`api_server.py`, `dsl_executor.py`):
 - Exactly two parties, `user1` and `user2`.
 - Exactly three stages, `input`, `query`, `output`, run in that order; a stage with no steps auto-passes.
 - Two step types. `run_llm`: a prompt template with `{data1}`, `{data2}`, `{constitution}`,
-  `{step_N_output}` placeholders, plus `model`, `max_tokens`, `reasoning`. The model comes from the
+  `{step_N_output}` placeholders, plus `model`, `max_tokens`, `reasoning` and, both optional, `temperature` and `provider`
+  (an OpenRouter provider slug: the step's call goes to that host only, with no fallback; without it
+  OpenRouter picks the host, and which one it picked is not released). The model comes from the
   plan only: `model:` must name one of the ids in the server's `MODELS` table (Tinfoil naming, mapped
   to OpenRouter ids), and plan creation refuses anything else, before signing. Three rows of that
   table are closed frontier models that Tinfoil does not serve, kept for red-team comparison only;
@@ -155,7 +157,8 @@ Shared machinery that already generalises: the run folder layout, `status.json`,
   detection curve.
 - The loyalty is learned only with paired controls, rank-64 LoRA on all layers and 6 epochs, and about
   100 pairs; 20 pairs without the company name in the answer did not fire.
-- The CLI and server each carry a copy of the Step model; when one gains a field (as `reasoning` did)
+- The CLI and server each carry a copy of the Step model; when one gains a field (as `reasoning` did, then
+  `temperature` and `provider`)
   an installed CLI without it drops the field before hashing and the plan hash no longer matches.
 - Python steps are trusted code running in the server process; a plan author can do anything.
 

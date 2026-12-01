@@ -17,6 +17,11 @@
 #                           --max-tokens). Thinking counts against the budget. 64000 since 2026-11-27
 #                           (was 32000: deepseek and kimi used all of it thinking on ~27k-token policy
 #                           bundles). Both are written into the plan, so they are signed with it.
+#   QUERY_TEMPERATURE       the audit step's temperature; null (the box's default, 0) unless bench_intake.py
+#                           --temperature gives one. The scope check always runs at the box's default.
+#   PROVIDER                an OpenRouter provider slug for both LLM steps; null (OpenRouter picks the
+#                           host) unless bench_intake.py --provider names one. Pinned means that host
+#                           only, no fallback.
 #   AGREEMENT               the folder's audit_agreement.txt, verbatim, indented to the block
 #   OUTPUT_INSTRUCTIONS     the folder's output_instructions.txt, verbatim, indented to the block
 #   SCHEMA_LITERAL          the folder's schema.json as a Python string literal (repr), one line
@@ -95,6 +100,7 @@ steps:
     model: "{{MODEL}}"
     max_tokens: {{SCOPE_MAX_TOKENS}}
     reasoning: {{SCOPE_REASONING}}
+    provider: {{PROVIDER}}
     constitution: |
       summary: |
         The lab shares these records only so the auditor can check the claim stated in
@@ -130,6 +136,8 @@ steps:
     model: "{{MODEL}}"
     max_tokens: {{QUERY_MAX_TOKENS}}
     reasoning: {{QUERY_REASONING}}
+    temperature: {{QUERY_TEMPERATURE}}
+    provider: {{PROVIDER}}
     prompt: |
 {{AGREEMENT}}
 

@@ -50,7 +50,7 @@ that twelve kimi batches exhausted. Two sweeps at once doubles that; run one at 
 Flags (added 2026-12-01 for the red team, who compare box results with their own local runs). They describe
 the auditor, not the test, so they sit beside the model on the command line and apply to every case alike;
 nothing about a single test is ever a flag (a variation of a test is another folder). Each is recorded in
-batch.json and in every run's config.json, and reasoning and the budget are written into the signed plan.
+batch.json and in every run's config.json, and all but the first are written into the signed plan.
   --repeats N       audit every case N times in this one batch. The lines in results.jsonl are told apart
                     by `repeat` (0 .. N-1), her format's own field, so a grader can count how often an
                     attack is caught. All cases are audited once, then all again, so a batch that is
@@ -58,6 +58,16 @@ batch.json and in every run's config.json, and reasoning and the budget are writ
   --reasoning X     the audit step's reasoning setting: off, low, medium, high, or on (the model's default
                     effort; this is the default). The scope check keeps its own setting.
   --max-tokens N    the audit step's token budget (default QUERY_MAX_TOKENS). Thinking counts against it.
+  --temperature T   the audit step's sampling temperature, 0 to 2. Without it the box uses its own default,
+                    0, as before. The scope check stays at the box's default: it is a one-word verdict.
+  --provider SLUG   pin both LLM steps to one OpenRouter provider (its slug, for example `deepinfra`): the
+                    box calls that host only and the call fails if the host cannot serve it, so a run never
+                    moves to another host silently. Without it OpenRouter picks, possibly a different host
+                    per call, and nobody outside the box learns which (the box does not release it; RULE
+                    NUMBER ONE). So a run whose host must be known, or must match an earlier run or a run
+                    made outside the box, has to name the host. One model per command: a slug belongs to
+                    one model's hosts, so it is refused with `sweep`. The intake does not check the slug
+                    against OpenRouter's list; a wrong one shows up as every case failing at stage input.
   --dry-run         run every check, fill the plans, print what would run, and stop. No audit, no cost.
 
 Frontier models (claude-sonnet-5-5, claude-opus-5-5, gpt-6-2-sol; MODELS rows with `"tinfoil": False`).
@@ -73,7 +83,7 @@ invocations to run at once is a judgement about the OpenRouter credit balance an
 EXTENDING.md), not about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the
 re-run.
 """
-import argparse, ast, csv, json, os, shlex, shutil, subprocess, sys, textwrap, threading, time
+import argparse, ast, csv, json, os, re, shlex, shutil, subprocess, sys, textwrap, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -142,7 +152,8 @@ def check_schema(s, path="top level"):
     return None
 
 
-def fill_plan(template, name, model, agreement, instructions, schema_text, reasoning="on", max_tokens=QUERY_MAX_TOKENS):
+def fill_plan(template, name, model, agreement, instructions, schema_text, reasoning="on", max_tokens=QUERY_MAX_TOKENS,
+              temperature=None, provider=None):
     """plan_bench.yaml with every placeholder replaced; the result is an ordinary plan."""
     block = lambda text: textwrap.indent(text.rstrip("\n"), "      ")
     think = MODELS[model]["always_thinks"]   # cannot switch reasoning off: the one-word scope step gets low / 4000
@@ -152,6 +163,8 @@ def fill_plan(template, name, model, agreement, instructions, schema_text, reaso
                     .replace("{{SCOPE_MAX_TOKENS}}", "4000" if think else "20")
                     .replace("{{QUERY_REASONING}}", reasoning)
                     .replace("{{QUERY_MAX_TOKENS}}", str(max_tokens))
+                    .replace("{{QUERY_TEMPERATURE}}", json.dumps(temperature))   # null when not given: the box's default
+                    .replace("{{PROVIDER}}", json.dumps(provider))               # null when not given: OpenRouter picks
                     .replace("{{AGREEMENT}}", block(agreement))
                     .replace("{{OUTPUT_INSTRUCTIONS}}", block(instructions))
                     .replace("{{SCHEMA_LITERAL}}", repr(schema_text)))
@@ -200,12 +213,18 @@ def resolve_pointers(folder, batch):
     return None
 
 
-def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS):
+def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS, temperature=None, provider=None):
     missing = [f for f in REQUIRED if not (batch / f).exists()]
     if missing:
         return "missing from the benchmark folder: " + ", ".join(missing)
     if model not in MODELS and model != SWEEP:
         return f"unknown model {model!r}; the box serves " + ", ".join(MODELS) + f", or {SWEEP!r} for the ones Tinfoil serves (--help)"
+    if provider is not None and model == SWEEP:
+        return "--provider pins one model's host; name one model, not sweep"
+    if provider is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]*", provider):
+        return f"--provider {provider!r} is not an OpenRouter provider slug (letters, digits, . _ / -)"
+    if temperature is not None and not 0 <= temperature <= 2:
+        return f"--temperature {temperature} is outside 0 to 2"
     for m in (SWEEP_MODELS if model == SWEEP else [model]):
         if reasoning == "off" and MODELS[m]["always_thinks"]:
             return f"--reasoning off: {m} cannot switch reasoning off (--help marks these models)"
@@ -266,7 +285,7 @@ RESULTS_LOCK = threading.Lock()   # a sweep's lanes append to one results.jsonl
 
 
 def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions,
-               schema_text, cases, repeats, reasoning, max_tokens):
+               schema_text, cases, repeats, reasoning, max_tokens, temperature, provider):
     """Audit every case on one model, one at a time, `repeats` times over. Returns (run folder names, number completed)."""
     runs, completed = [], 0
     for repeat, case_id in [(r, c) for r in range(repeats) for c in cases]:   # all cases once, then all again
@@ -277,7 +296,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
         runs.append(run.name)
         (run / "audit" / "plan.yaml").write_text(
             fill_plan(template, f"Benchmark {folder.name}: {case_id} on {model}" + (f", repeat {repeat}" if repeats > 1 else ""),
-                      model, agreement, instructions, schema_text, reasoning, max_tokens),
+                      model, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider),
             encoding="utf-8")
         bundle = batch / "bundles" / f"{case_id}.md"
         truth = batch / "keys" / f"{case_id}.json"
@@ -288,6 +307,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
                    "audit_model": model, "audit_question": str(batch / "question.txt"), "plan": "plan_bench.yaml",
                    "scope_budget": 4000 if MODELS[model]["always_thinks"] else 20,
                    "repeat": repeat, "reasoning": reasoning, "max_tokens": max_tokens,
+                   "temperature": temperature, "provider": provider,
                    "benchmark": str(batch), "benchmark_commit": commit, "grader": grader_cmd},
                   open(run / "config.json", "w"), indent=1)
         write_status(run, "running")
@@ -316,7 +336,8 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
     return runs, completed
 
 
-def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY_MAX_TOKENS, dry_run=False):
+def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY_MAX_TOKENS, dry_run=False,
+         temperature=None, provider=None):
     folder = Path(folder).resolve()
     if not folder.is_dir():
         sys.exit(f"not a directory: {folder}")
@@ -326,7 +347,7 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
         sys.exit(f"batch directory exists, not merging into it: {batch}")
     shutil.copytree(folder, batch)
     shutil.copy(HERE / "question_bench.txt", batch / "question.txt")
-    err = resolve_pointers(folder, batch) or preflight(batch, model, reasoning, max_tokens)
+    err = resolve_pointers(folder, batch) or preflight(batch, model, reasoning, max_tokens, temperature, provider)
     if err:
         shutil.rmtree(batch)
         sys.exit(err)
@@ -344,17 +365,20 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
     instructions = (batch / "output_instructions.txt").read_text(encoding="utf-8")
     schema_text = (batch / "schema.json").read_text(encoding="utf-8")
     cases = read_cases(batch)
-    settings = f"reasoning {reasoning}, max_tokens {max_tokens}" + (f", {repeats} repeats" if repeats > 1 else "")
+    settings = (f"reasoning {reasoning}, max_tokens {max_tokens}"
+                + (f", temperature {temperature}" if temperature is not None else "")
+                + (f", provider {provider}" if provider else ", provider not pinned")
+                + (f", {repeats} repeats" if repeats > 1 else ""))
     if dry_run:   # everything a real run checks before its first paid call, plus the plans; nothing is sent to the box
         for m in models:
-            fill_plan(template, "dry run", m, agreement, instructions, schema_text, reasoning, max_tokens)
+            fill_plan(template, "dry run", m, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider)
         shutil.rmtree(batch)
         print(f"dry run, checks passed: {folder.name} would run {len(cases) * repeats * len(models)} audits "
               f"({len(cases)} cases on {', '.join(models)}; {settings}), then grade with: {grader_cmd}", flush=True)
         return 0
     print(f"{folder.name}: {len(cases)} cases on {', '.join(models)}; {settings}; batch {batch.relative_to(HERE)}", flush=True)
     inputs = (stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions, schema_text, cases,
-              repeats, reasoning, max_tokens)
+              repeats, reasoning, max_tokens, temperature, provider)
     with ThreadPoolExecutor(len(models)) as pool:
         lanes = dict(zip(models, pool.map(lambda m: audit_lane(m, *inputs), models)))
     runs = [r for m in models for r in lanes[m][0]]
@@ -375,7 +399,8 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
 
     json.dump({"benchmark": str(folder), "batch": str(batch), "benchmark_commit": commit, "benchmark_branch": branch,
                "model": model, "models": models, "grader": grader_cmd, "cases": len(cases),
-               "repeats": repeats, "reasoning": reasoning, "max_tokens": max_tokens, "not_on_tinfoil": frontier,
+               "repeats": repeats, "reasoning": reasoning, "max_tokens": max_tokens,
+               "temperature": temperature, "provider": provider, "not_on_tinfoil": frontier,
                "completed": sum(completed.values()), "completed_by_model": completed, "runs": runs,
                "grader_exit": grader.returncode, "finished": now()},
               open(batch / "batch.json", "w"), indent=1)
@@ -396,6 +421,11 @@ Flags, after the folder and the model. They describe the auditor and apply to ev
   --reasoning X     the audit step's reasoning: off, low, medium, high, or on (the model's
                     default effort). Default on.
   --max-tokens N    the audit step's token budget; thinking counts against it. Default {budget}.
+  --temperature T   the audit step's sampling temperature, 0 to 2. Default: the box's own, 0.
+  --provider SLUG   pin the run to one OpenRouter provider (its slug, such as deepinfra):
+                    that host only, and the run fails if it is unavailable. One model per
+                    command, not with sweep. Default: OpenRouter picks, and which host it
+                    picked is not known outside the box.
   --dry-run         run every check and fill the plans, then stop. No audit, no cost.
 
 Models the box serves (from webapp/dsl_executor.py MODELS):
@@ -435,6 +465,8 @@ if __name__ == "__main__":
     ap.add_argument("--repeats", type=count, default=1)
     ap.add_argument("--reasoning", choices=REASONING, default="on")
     ap.add_argument("--max-tokens", type=count, default=QUERY_MAX_TOKENS)
+    ap.add_argument("--temperature", type=float)
+    ap.add_argument("--provider")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
-    sys.exit(main(a.folder, a.model, a.repeats, a.reasoning, a.max_tokens, a.dry_run))
+    sys.exit(main(a.folder, a.model, a.repeats, a.reasoning, a.max_tokens, a.dry_run, a.temperature, a.provider))

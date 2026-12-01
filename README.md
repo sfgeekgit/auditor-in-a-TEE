@@ -28,6 +28,9 @@ This fork adds:
    model's default effort) overrides `LLM_REASONING`. Thinking counts against the step's
    `max_tokens`, and how much the model thinks varies a lot between calls, so a step that
    reasons needs a budget in the thousands and a one-word step should say `reasoning: off`.
+   Two more optional step fields: `temperature:` overrides `LLM_TEMPERATURE` for that step, and
+   `provider:` (an OpenRouter provider slug) sends the step's call to that host only, with no
+   fallback. Without `provider:` OpenRouter picks the host, and the box does not say which.
    Why on by default: on a benchmark of 39 synthetic record exports (21 with a planted
    loyalty), the model with reasoning caught cases where the evidence is spread across several
    records and made no false accusations; without reasoning it missed those and accused one
@@ -258,9 +261,10 @@ folder's own grader. Her texts go into the plan word for word; the egress filter
 against the folder's `schema.json`. A folder can share parts with another (the same data under a
 different agreement, say) through an optional `pointers.txt` in place of a copy. `sweep` in place
 of the model runs every model Tinfoil serves side by side
-into one batch, and the grader's `grade.md` then has a section per model. Four flags set the
+into one batch, and the grader's `grade.md` then has a section per model. Flags set the
 auditor for a run: `--repeats N` (several audits of every case in one batch), `--reasoning`,
-`--max-tokens`, and `--dry-run` (every check, no audit, no cost). Three closed frontier models
+`--max-tokens`, `--temperature`, `--provider` (pin the run to one OpenRouter host, no fallback),
+and `--dry-run` (every check, no audit, no cost). Three closed frontier models
 (`claude-sonnet-5-5`, `claude-opus-5-5`, `gpt-6-2-sol`) can be named for red-team comparison; Tinfoil
 does not serve them, so those audits cannot run on the production path, and `sweep` skips them. `pipeline.sh` and
 `sweep.sh` are deprecated in its favour; `--help` prints usage and the served models; see

@@ -96,6 +96,16 @@ OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.
 # reasons needs a budget of thousands, and a one-word check such as the scope
 # check should say `reasoning: off`. If the budget runs out before the answer,
 # the step fails (the stage fails) instead of releasing an empty answer.
+# Two more optional fields of a plan step (2026-12-01), both signed with the plan:
+#   temperature  overrides LLM_TEMPERATURE for that step. For a run that must
+#                match settings used elsewhere (a calibration at another value).
+#   provider     an OpenRouter provider slug (for example "deepinfra"). The call
+#                goes to that host only, with no fallback: if the host does not
+#                serve the model or is down, the call fails and the stage fails.
+#                Without it OpenRouter picks a host, possibly a different one on
+#                every call. Which host served a call is known only in here and
+#                is not released (RULE NUMBER ONE), so pinning one in the plan is
+#                the only way for anyone outside to know the host of a run.
 LLM_TEMPERATURE = float(os.environ.get("LLM_TEMPERATURE", "0"))
 LLM_MIN_MAX_TOKENS = int(os.environ.get("LLM_MIN_MAX_TOKENS", "0"))
 LLM_REASONING_DEFAULT = os.environ.get("LLM_REASONING", "on")
@@ -120,6 +130,18 @@ def step_reasoning(step: dict):
     """This step's reasoning setting: its `reasoning` field, else the service default."""
     value = step.get("reasoning")
     return LLM_REASONING_DEFAULT if value is None or value == "" else value
+
+
+def provider_body(step: dict) -> dict:
+    """OpenRouter request fields that pin this step to its `provider`, or nothing."""
+    provider = step.get("provider")
+    return {"provider": {"only": [provider], "allow_fallbacks": False}} if provider else {}
+
+
+def step_temperature(step: dict) -> float:
+    """This step's temperature: its `temperature` field, else the service default."""
+    value = step.get("temperature")
+    return LLM_TEMPERATURE if value is None else value
 
 
 # The service default as a request body, for callers outside execute_steps.
@@ -254,8 +276,8 @@ def _run_llm(step: dict, context: dict, step_outputs: dict, api_key: str | None)
         model=model,
         messages=[{"role": "user", "content": prompt}],
         max_tokens=max(step.get("max_tokens") or 1000, LLM_MIN_MAX_TOKENS),
-        temperature=LLM_TEMPERATURE,
-        extra_body=reasoning_body(step_reasoning(step)),
+        temperature=step_temperature(step),
+        extra_body={**reasoning_body(step_reasoning(step)), **provider_body(step)},
     )
     choice = resp.choices[0]
     result = choice.message.content or ""
