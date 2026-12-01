@@ -53,7 +53,9 @@ Fixed by the server (`api_server.py`, `dsl_executor.py`):
 - Two step types. `run_llm`: a prompt template with `{data1}`, `{data2}`, `{constitution}`,
   `{step_N_output}` placeholders, plus `model`, `max_tokens`, `reasoning`. The model comes from the
   plan only: `model:` must name one of the ids in the server's `MODELS` table (Tinfoil naming, mapped
-  to OpenRouter ids), and plan creation refuses anything else, before signing. `run_python`: inline code or
+  to OpenRouter ids), and plan creation refuses anything else, before signing. Three rows of that
+  table are closed frontier models that Tinfoil does not serve, kept for red-team comparison only;
+  a plan naming one cannot run on the production path (`harness/EXTENDING.md`, "Which model"). `run_python`: inline code or
   a named script, run with full builtins in the server process, seeing `data1`, `data2` and prior step
   outputs; whatever it assigns to `result` is the step output.
 - Data is one string per party, held in memory. Plans vanish on restart.

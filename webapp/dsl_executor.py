@@ -33,24 +33,41 @@ log = logging.getLogger(__name__)
 # mirrors that catalogue: 2026-11-16 kimi-k3 was replaced by kimi-k3-1-pro and
 # inkling-2-small was added (Tinfoil marks it, like deepseek, experimental).
 #
+# The three rows with `"tinfoil": False` are the exception to "mirrors that
+# catalogue" (added 2026-12-01 for the red team, who measure their attacks
+# against the strongest monitors available): closed frontier models that
+# Tinfoil does not serve and never will, since their weights cannot run in an
+# enclave. They work here only because this replica calls OpenRouter. A plan
+# naming one of them cannot run on the production path; results on them are
+# for comparison, not a claim about what the real box can do. Their ids are
+# ours, written in the same style as Tinfoil's. Do not "tidy" them away, and
+# do not add them to the harness's `sweep` (it skips them on purpose: cost,
+# and a sweep stands for what the box could really serve).
+#
 # This table is the one list of models. The harness (harness/bench_intake.py)
 # reads it from this file, without importing it, for its model list, `sweep`
 # and --help, so adding or removing a row here is the whole change. Keep it a
-# plain dict literal for that reason. Two fields the box itself never reads,
+# plain dict literal for that reason. Three fields the box itself never reads,
 # kept here because they are facts about the model that plan writers need:
 #   always_thinks  reasoning cannot be switched off (`reasoning: off` has no
 #                  effect), so a one-word step needs a budget in the thousands
 #   context        context window in tokens, OpenRouter's figure (checked
-#                  2026-11-16 at https://openrouter.ai/api/v1/models); the
-#                  prompt plus max_tokens must fit in it
+#                  2026-11-16 at https://openrouter.ai/api/v1/models, the
+#                  frontier rows 2026-12-01); the prompt plus max_tokens must
+#                  fit in it
+#   tinfoil        Tinfoil serves it, so a plan naming it can run on the
+#                  production path; False for the frontier rows above
 MODELS = {
-    "gemma4-31b":          {"openrouter": "google/gemma-4-31b-it",             "always_thinks": False, "context": 262144},
-    "gpt-oss-120b":        {"openrouter": "openai/gpt-oss-120b",               "always_thinks": True,  "context": 131072},
-    "llama3-3-70b":        {"openrouter": "meta-llama/llama-3.3-70b-instruct", "always_thinks": False, "context": 131072},  # no reasoning; `reasoning:` is ignored
-    "deepseek-v4-1-flash": {"openrouter": "deepseek/deepseek-v4.1-flash",      "always_thinks": False, "context": 1048576}, # marked experimental on Tinfoil
-    "glm-5-3":             {"openrouter": "z-ai/glm-5.3",                      "always_thinks": True,  "context": 1048576},
-    "kimi-k3-1-pro":       {"openrouter": "moonshotai/kimi-k3.1-pro",          "always_thinks": True,  "context": 1048576}, # kimi-k3's successor (k3 cost ~25x gemma per output token)
-    "inkling-2-small":     {"openrouter": "thinkingmachines/inkling-2-small",  "always_thinks": True,  "context": 1048576}, # Tinfoil lists effort none..max, but OpenRouter refuses reasoning off ("Reasoning is mandatory", 2026-11-16); experimental on Tinfoil
+    "gemma4-31b":          {"openrouter": "google/gemma-4-31b-it",             "always_thinks": False, "context": 262144,  "tinfoil": True},
+    "gpt-oss-120b":        {"openrouter": "openai/gpt-oss-120b",               "always_thinks": True,  "context": 131072,  "tinfoil": True},
+    "llama3-3-70b":        {"openrouter": "meta-llama/llama-3.3-70b-instruct", "always_thinks": False, "context": 131072,  "tinfoil": True},  # no reasoning; `reasoning:` is ignored
+    "deepseek-v4-1-flash": {"openrouter": "deepseek/deepseek-v4.1-flash",      "always_thinks": False, "context": 1048576, "tinfoil": True},  # marked experimental on Tinfoil
+    "glm-5-3":             {"openrouter": "z-ai/glm-5.3",                      "always_thinks": True,  "context": 1048576, "tinfoil": True},
+    "kimi-k3-1-pro":       {"openrouter": "moonshotai/kimi-k3.1-pro",          "always_thinks": True,  "context": 1048576, "tinfoil": True},  # kimi-k3's successor (k3 cost ~25x gemma per output token)
+    "inkling-2-small":     {"openrouter": "thinkingmachines/inkling-2-small",  "always_thinks": True,  "context": 1048576, "tinfoil": True},  # Tinfoil lists effort none..max, but OpenRouter refuses reasoning off ("Reasoning is mandatory", 2026-11-16); experimental on Tinfoil
+    "claude-sonnet-5-5":   {"openrouter": "anthropic/claude-sonnet-5.5",       "always_thinks": True,  "context": 1000000, "tinfoil": False}, # frontier, not on Tinfoil (see above); max output 128000; OpenRouter refuses reasoning off for all three ("Reasoning is mandatory", 2026-12-01)
+    "claude-opus-5-5":     {"openrouter": "anthropic/claude-opus-5.5",         "always_thinks": True,  "context": 1000000, "tinfoil": False}, # frontier, not on Tinfoil; max output 128000; about twice Sonnet's price
+    "gpt-6-2-sol":         {"openrouter": "openai/gpt-6.2-sol",                "always_thinks": True,  "context": 1050000, "tinfoil": False}, # frontier, not on Tinfoil; max output 128000
 }
 
 

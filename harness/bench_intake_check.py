@@ -123,8 +123,26 @@ check("folder preflight refuses an unknown model and names 'sweep'", "'sweep'" i
 sweep_plans = {m: yaml.safe_load(bi.fill_plan((HERE / "plan_bench.yaml").read_text(), "x", m, "a", "b", "{}")) for m in bi.MODELS}
 check(f"a sweep fills a valid three-step plan for each of the {len(bi.MODELS)} models, its own model in both LLM steps",
       all(len(p["steps"]) == 3 and [s["model"] for s in p["steps"] if s["type"] == "run_llm"] == [m, m] for m, p in sweep_plans.items()))
-check("the box's MODELS table parses, every row has openrouter, always_thinks, context",
-      len(bi.MODELS) >= 1 and all(set(m) == {"openrouter", "always_thinks", "context"} for m in bi.MODELS.values()))
+check("the box's MODELS table parses, every row has openrouter, always_thinks, context, tinfoil",
+      len(bi.MODELS) >= 1 and all(set(m) == {"openrouter", "always_thinks", "context", "tinfoil"} for m in bi.MODELS.values()))
+check("sweep is the models Tinfoil serves, and leaves the frontier models out",
+      bi.SWEEP_MODELS and all(bi.MODELS[m]["tinfoil"] for m in bi.SWEEP_MODELS) and "claude-opus-5-5" not in bi.SWEEP_MODELS)
+check("--help marks the frontier models and only them",
+      [l.split()[0] for l in bi.help_text().splitlines() if l.endswith(", not on Tinfoil")] == [m for m in bi.MODELS if m not in bi.SWEEP_MODELS])
+
+# --- the flags: reasoning and the token budget land in the audit step and nowhere else; preflight refuses a bad pair
+template = (HERE / "plan_bench.yaml").read_text()
+steps = lambda **kw: [s for s in yaml.safe_load(bi.fill_plan(template, "x", "gemma4-31b", "a", "b", "{}", **kw))["steps"] if s["type"] == "run_llm"]
+check("without flags the audit step is reasoning on, 64000 tokens", (steps()[1]["reasoning"], steps()[1]["max_tokens"]) == (True, 64000))
+flagged = steps(reasoning="high", max_tokens=128000)
+check("--reasoning and --max-tokens set the audit step", (flagged[1]["reasoning"], flagged[1]["max_tokens"]) == ("high", 128000))
+check("...and leave the scope check as it was", (flagged[0]["reasoning"], flagged[0]["max_tokens"]) == (False, 20))
+check("preflight refuses --reasoning off for a model that always thinks",
+      "cannot switch reasoning off" in (bi.preflight(HARD, "kimi-k3-1-pro", "off") or ""))
+check("preflight refuses it for a sweep too, naming the model", "gpt-oss-120b" in (bi.preflight(HARD, bi.SWEEP, "off") or ""))
+check("preflight refuses a token budget bigger than the model's context",
+      "does not fit llama3-3-70b" in (bi.preflight(HARD, "llama3-3-70b", "on", 200000) or ""))
+check("preflight accepts a frontier model with a 128000 budget", bi.preflight(HARD, "claude-sonnet-5-5", "high", 128000) is None)
 check("--help lists every model", all(name in bi.help_text() for name in bi.MODELS))
 
 # --- pointers.txt: parts that live in another folder are copied into the batch copy

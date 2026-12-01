@@ -111,7 +111,9 @@ budget thinking and never emit the verdict. The output filter is Python and neve
 Why the query step reasons: a benchmark of 39 synthetic record exports showed reasoning catches
 loyalties whose evidence is spread over several records, and removes false accusations, at the
 price of minutes instead of seconds per audit. The audit is the point of the box, so it gets
-the time. Why the budget is 32000: thinking counts against `max_tokens`, and the same prompt at
+the time. Why the budget is 32000 in `plan.yaml` (the benchmark plan, `plan_bench.yaml`, has had
+64000 since 2026-11-27 and takes another value from `--max-tokens`, see "Benchmark intake"):
+thinking counts against `max_tokens`, and the same prompt at
 temperature 0 used 700 reasoning tokens on one call and more than 5000 on another, so the
 budget has to cover the long case. If it runs out before the answer, the step fails and the
 stage with it, rather than releasing an empty or partial answer. Known limit, as of
@@ -161,8 +163,24 @@ does nothing for them and the 20-token scope check must be given a real budget; 
 pastes the whole dataset into one prompt (75-80k tokens for our sets), so the 128-131K-context
 models (`gpt-oss-120b`, `llama3-3-70b`) have little headroom. To add a model the box may serve, add
 a row to `MODELS` and restart the service; to retire one, delete the row and plans naming it stop
-being creatable. Each row holds the OpenRouter id, `always_thinks` and `context` (tokens); the box
-reads only the id, and the other two are there for plan writers. **The table is the one list of
+being creatable. Each row holds the OpenRouter id, `always_thinks`, `context` (tokens) and
+`tinfoil`; the box reads only the id, and the other three are there for plan writers.
+
+**Frontier models, the exception to "mirrors Tinfoil's catalogue"** (added 2026-12-01). Three rows
+have `"tinfoil": False`: `claude-sonnet-5-5`, `claude-opus-5-5` and `gpt-6-2-sol`. They are closed
+models that Tinfoil does not serve, and cannot, since their weights cannot run in an enclave. They
+work here only because this replica calls OpenRouter. Why they are in the table anyway: the red
+team measures its attacks against the strongest monitors available, and wants those audits to go
+through the same box, plan and output filter as every other audit. What follows from it: a plan
+naming one of them cannot run on the production path, and a result on one is a comparison, not a
+claim about what the real box can do. The intake prints a warning when one is named, writes
+`not_on_tinfoil` into `batch.json`, and leaves them out of `sweep` (a sweep stands for what the box
+can really serve, and a teammate's sweep should not quietly pay for Opus). Their ids are ours,
+written in Tinfoil's style. All three refuse `reasoning: off` on OpenRouter ("Reasoning is
+mandatory for this endpoint", 2026-12-01), so they are marked `always_thinks`. Do not remove the
+rows as "not Tinfoil", and do not add them to the sweep.
+
+**The table is the one list of
 models:** `bench_intake.py` reads it from the file (parsed, not imported) for its model list, its
 `sweep` and its `--help`, so a row added or removed there is the whole change (since 2026-11-16;
 before that the intake kept its own copy).
@@ -324,9 +342,10 @@ would have two sources), and named methods that bundle the three choices.
 **Where things land.** One *batch directory* per invocation, `bench/<stamp>-<folder>-<model>/`: a
 copy of the whole folder (made first, so the batch records exactly the inputs it used), the fixed
 request as `question.txt`, `results.jsonl` in her format (one line per case, `auditor` =
-`box:<model>`, `repeat` 0, `output` parsed or `null` with an `error`), her grader's `grade.md`,
-`report.json`, its stderr in `grader.log`, and `batch.json` (folder, her commit and branch, model,
-grader command, counts, run folder names). Plus one ordinary run folder per case under `runs/`
+`box:<model>`, `repeat` 0 unless `--repeats` is given, `output` parsed or `null` with an `error`),
+her grader's `grade.md`, `report.json`, its stderr in `grader.log`, and `batch.json` (folder, her
+commit and branch, model, grader command, counts, run folder names, and the settings of the run:
+`repeats`, `reasoning`, `max_tokens`, `not_on_tinfoil`). Plus one ordinary run folder per case under `runs/`
 (`<stamp>-bench-<folder>-<model>-<case_id>`) with the existing run record and three more fields,
 `benchmark`, `benchmark_commit`, `grader`; `runs.sh list|dir` work, `show` has no report to show.
 Grading reads only the batch directory, never other runs. Exit status is nonzero if any case did
@@ -342,7 +361,8 @@ are the full story):
    zero, because there is no second party; this is the one part of the plan a folder cannot supply.
    The request is *not* pasted into the query; the query is exactly her content.
 1. *Query*: agreement, blank line, bundle, blank line, output instructions, one message, which is
-   also what her `single_message` mode sends. Budget 32000 as in `plan.yaml`. The raw-log folders
+   also what her `single_message` mode sends. Budget 64000 and reasoning on, unless the flags
+   below say otherwise (32000 until 2026-11-27). The raw-log folders
    (230K to 245K Gemma tokens) can exceed the window with that budget; the intake records those
    as blocked, it does not promise them.
 2. *Egress filter*: finds the JSON object (greedy, trailing-comma retry, like her parser), checks
@@ -429,7 +449,7 @@ thinking-budget or filter failure cost nothing), and how many batches to run at 
 about the credit balance and the model's price, not about the server (gemma's output is about 25
 times cheaper than kimi's, which is why nine gemma batches were far below the limit). Retrying the
 refused case was considered and rejected: a results line is one audit of one case, a retry would
-make it a repeat, and repeats and resume are out of this script on purpose; the pause plus modest
+hide that the first audit failed, and resume is out of this script on purpose; the pause plus modest
 concurrency keeps the loss to one case per batch per event.
 
 The re-run (2026-11-07, four lanes each working through its folders in turn, so four batches in
@@ -448,7 +468,8 @@ the README under "Benchmark intake"; one run each at one temperature, observatio
 results.
 
 **Sweep: every model in one batch** (added 2026-11-16). `sweep` in place of the model runs the
-folder on every model in the box's `MODELS` table (seven since 2026-11-16) into one batch directory,
+folder on every model in the box's `MODELS` table that Tinfoil serves (seven since 2026-11-16; the
+three frontier rows added 2026-12-01 are left out and run only when named) into one batch directory,
 `bench/<stamp>-<folder>-sweep/`. One lane per model, the lanes side by side, each lane one case at a time with its own pause after a
 failure, so a lane is exactly a single-model batch. All lanes append to the one `results.jsonl`
 (`auditor` = `box:<model>` tells them apart, which is her own format), and her graders group by
@@ -475,9 +496,50 @@ scope against the step-zero constitution. It had never run the intake before; it
 disagree, and the box shows no reasoning, so the cause is not visible from here. Until that is
 looked at, gpt-oss's section of a sweep is empty.
 
-**Not here, on purpose.** No repeats, no resume, no aggregation across batches (a repeat, or a
-second model outside a sweep, is a second invocation; two batch directories are easy to read side
-by side), no summary table of our own on top of her `grade.md`, no switch
+**Flags: the auditor's settings** (added 2026-12-01). Four flags follow the folder and the model:
+
+```
+python3 bench_intake.py <folder> kimi-k3-1-pro --repeats 5 --reasoning high --max-tokens 128000
+python3 bench_intake.py <folder> claude-sonnet-5-5 --dry-run
+```
+
+- `--repeats N` audits every case N times in the one batch. The lines of `results.jsonl` are told
+  apart by `repeat` (0 to N-1), which is a field of her format that was always 0 before. All cases
+  are audited once, then all again, so a batch stopped early holds whole rounds. Run folders gain
+  `-r<n>` at the end of their name, only when N is more than 1. A repeat is not a retry: a failed
+  audit stays a failed line, and the next round audits that case again as its own line.
+- `--reasoning off|low|medium|high|on` sets the audit step's reasoning; `on`, the default, is the
+  model's own default effort. The scope check keeps its own setting.
+- `--max-tokens N` sets the audit step's token budget, default 64000. Thinking counts against it.
+- `--dry-run` does everything a real run does before its first paid call (pointers, the folder
+  checks, the checks on the flags, filling the plan for every model), prints what would run, and
+  stops. It sends nothing to the box and leaves no batch directory.
+
+Why flags and not a file in the test folder: these settings describe the auditor, not the test.
+They belong with the model, which is also on the command line, and they apply to every case of
+the folder alike. Nothing about a single test is a flag, and a variation of a test is another
+folder (see "Sharing parts between folders"); the way a test is chunked will be declared in the
+folder for the same reason. Why they exist: the red team compares box results with its own local
+runs, which use fixed settings and several audits per attack. Reasoning and the budget are written
+into the plan, so they are signed with it, and all four are recorded in `batch.json` and in each
+run's `config.json`. Checked before any paid call: `--reasoning off` is refused for a model that
+cannot stop thinking, and a budget is refused if it is as large as the model's whole context. Not
+checked: whether the bundle plus the budget fits the context (a case that is too large fails with
+the ordinary status and the batch moves on), and the provider's own output limit (128000 for the
+three frontier models; see https://openrouter.ai/api/v1/models).
+
+First runs with the flags (2026-12-01, the two-case example `/opt/loyalty/bench-dev/hard-pointers`,
+not a measurement): each frontier model 2 of 2 answered at the defaults; Sonnet 2 of 2 at
+`--reasoning high --max-tokens 128000`; deepseek at `--repeats 2 --reasoning low --max-tokens
+20000` 3 of 4, the fourth refused by its own scope check (`blocked: INVALID`). Three earlier
+batches of that night, 0 of 2 each, are the frontier models before they were marked
+`always_thinks`: the scope check asked for reasoning off and OpenRouter refused the call.
+
+**Not here, on purpose.** No retry, no resume, no aggregation across batches (a second model
+outside a sweep is a second invocation; two batch directories are easy to read side
+by side), no flag for anything about a single test, no temperature or provider flag (both would
+need a change to the box: temperature is a setting of the service, and the box sends no provider
+preference), no summary table of our own on top of her `grade.md`, no switch
 on folder kind (the folder names its grader), no size cap, no environment variables (her clone's
 path is a constant at the top of the file), no change to the box or its venv. Her grader commands
 say `python`, which this server does not have on PATH, so the intake runs them with its own

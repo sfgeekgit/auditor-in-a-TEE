@@ -11,6 +11,12 @@
 #   SCOPE_REASONING, SCOPE_MAX_TOKENS
 #                           off / 20, or low / 4000 for the models that cannot switch reasoning off
 #                           (gpt-oss-120b, glm-5-3, kimi-k3); the same rule sweep.sh used
+#   QUERY_REASONING, QUERY_MAX_TOKENS
+#                           the audit step's reasoning setting and token budget: on / 64000 unless the
+#                           person running the batch says otherwise (bench_intake.py --reasoning,
+#                           --max-tokens). Thinking counts against the budget. 64000 since 2026-11-27
+#                           (was 32000: deepseek and kimi used all of it thinking on ~27k-token policy
+#                           bundles). Both are written into the plan, so they are signed with it.
 #   AGREEMENT               the folder's audit_agreement.txt, verbatim, indented to the block
 #   OUTPUT_INSTRUCTIONS     the folder's output_instructions.txt, verbatim, indented to the block
 #   SCHEMA_LITERAL          the folder's schema.json as a Python string literal (repr), one line
@@ -122,7 +128,8 @@ steps:
       Reads the whole export under the audit agreement and answers in the agreed JSON
       format. Output is held inside the TEE until the egress filter passes.
     model: "{{MODEL}}"
-    max_tokens: 64000   # reasoning is on for this step and thinking counts against the budget (see plan.yaml); raised from 32000 on 2026-11-27: deepseek and kimi used all 32000 thinking on ~27k-token policy bundles
+    max_tokens: {{QUERY_MAX_TOKENS}}
+    reasoning: {{QUERY_REASONING}}
     prompt: |
 {{AGREEMENT}}
 

@@ -2,7 +2,9 @@
 """Run a benchmark folder through the box, one audit per case, then grade it with the folder's own grader.
 
     python3 bench_intake.py <benchmark folder> [model]      # model defaults to gemma4-31b
-    python3 bench_intake.py <benchmark folder> sweep        # every model the box serves, side by side
+    python3 bench_intake.py <benchmark folder> sweep        # every model Tinfoil serves, side by side
+    python3 bench_intake.py <benchmark folder> <model> --repeats 5 --reasoning high --max-tokens 128000
+    python3 bench_intake.py <benchmark folder> <model> --dry-run    # every check, no audit, no cost
     python3 bench_intake.py --help                          # usage and the served models
 
 The folder is one of Evgeniia's built benchmarks (slbench-pilot, benchmarks/<name>/): bundles/<case_id>.md,
@@ -19,7 +21,9 @@ One invocation:
      in pointers.txt into that copy, and reads everything from the copy, so the batch is a true record of
      its inputs;
   2. checks the copy before any paid call: every pointer, required files, schema inside the supported
-     subset, a bundle for every case, a known model;
+     subset, a bundle for every case, a known model, and that the flags suit the model (a token budget
+     inside its context, no `--reasoning off` for a model that cannot stop thinking). With --dry-run it
+     also fills the plan for every model, prints what would run, removes the copy and stops here;
   3. per case: fills plan_bench.yaml (her two texts verbatim, her schema as a Python literal), writes an
      ordinary run folder under runs/, calls run_audit.sh, reads the box's results.json, appends one line in
      her results.jsonl format to the batch. After a failed case it waits PAUSE_AFTER_FAILURE seconds before
@@ -32,7 +36,8 @@ One invocation:
   4. runs grader.txt's command from her repo root with --out <batch>;
   5. writes batch.json and exits nonzero if any case did not complete or the grader failed.
 
-`sweep` in place of a model runs the same cases on every model in the box's MODELS table (read by box_models)
+`sweep` in place of a model runs the same cases on every model in the box's MODELS table that Tinfoil serves
+(read by box_models; the frontier rows marked `"tinfoil": False` run only when named, see below)
 into one batch directory, bench/<stamp>-<folder>-sweep/: one lane per model, the lanes side by side, each lane one case at a time
 exactly as above (its own pause after a failure). All lanes append to the one results.jsonl, told apart by
 `auditor` = box:<model>, and her grader, which groups by auditor, writes one grade.md with a section per
@@ -42,13 +47,33 @@ a results file. Why lanes in parallel: a sweep one model after another takes as 
 there are models, and one request in flight per model (only one of them kimi) is far below the in-flight budget
 that twelve kimi batches exhausted. Two sweeps at once doubles that; run one at a time.
 
-Not here, on purpose: repeats, resuming, retrying a failed case (a results line is one audit of one case; a
-retry would make it a repeat), aggregation across batches, a switch on folder kind, any cap on the released
-answer, any change to the box. A repeat, or a second model outside a sweep, is a second invocation. How many invocations to run
-at once is a judgement about the OpenRouter credit balance and the model's price (see EXTENDING.md), not
-about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the re-run.
+Flags (added 2026-12-01 for the red team, who compare box results with their own local runs). They describe
+the auditor, not the test, so they sit beside the model on the command line and apply to every case alike;
+nothing about a single test is ever a flag (a variation of a test is another folder). Each is recorded in
+batch.json and in every run's config.json, and reasoning and the budget are written into the signed plan.
+  --repeats N       audit every case N times in this one batch. The lines in results.jsonl are told apart
+                    by `repeat` (0 .. N-1), her format's own field, so a grader can count how often an
+                    attack is caught. All cases are audited once, then all again, so a batch that is
+                    stopped early holds whole rounds. A results line is still one audit of one case.
+  --reasoning X     the audit step's reasoning setting: off, low, medium, high, or on (the model's default
+                    effort; this is the default). The scope check keeps its own setting.
+  --max-tokens N    the audit step's token budget (default QUERY_MAX_TOKENS). Thinking counts against it.
+  --dry-run         run every check, fill the plans, print what would run, and stop. No audit, no cost.
+
+Frontier models (claude-sonnet-5-5, claude-opus-5-5, gpt-6-2-sol; MODELS rows with `"tinfoil": False`).
+Tinfoil does not serve them, so an audit on one cannot run on the production path. They are here so the red
+team can measure attacks against the strongest monitors. They run only when named, never in `sweep`; the
+intake prints a warning and batch.json says `not_on_tinfoil`.
+
+Not here, on purpose: resuming, retrying a failed case (a results line is one audit of one case; a retry
+would hide that the first audit failed, and --repeats does not retry: a failed repeat stays a failed line),
+aggregation across batches, a switch on folder kind, any cap on the released answer, a flag for anything
+about a single test, any change to the box. A second model outside a sweep is a second invocation. How many
+invocations to run at once is a judgement about the OpenRouter credit balance and the model's price (see
+EXTENDING.md), not about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the
+re-run.
 """
-import ast, csv, json, os, shlex, shutil, subprocess, sys, textwrap, threading, time
+import argparse, ast, csv, json, os, shlex, shutil, subprocess, sys, textwrap, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -59,7 +84,7 @@ BOX_MODELS_FILE = HERE.parent / "webapp" / "dsl_executor.py"
 
 
 def box_models():
-    """The box's MODELS table, read from its source file: {plan id: {openrouter, always_thinks, context}}.
+    """The box's MODELS table, read from its source file: {plan id: {openrouter, always_thinks, context, tinfoil}}.
 
     Why read the file: the box's table is the one list of models, so nothing here can drift from what the box
     serves. Why not import it: the module needs `openai`, which this server's python3 does not have, and a GET
@@ -74,7 +99,10 @@ def box_models():
 
 MODELS = box_models()
 REQUIRED = ["bundles", "cases.csv", "audit_agreement.txt", "output_instructions.txt", "grader.txt", "schema.json"]
-SWEEP = "sweep"                                           # the model argument meaning every model in MODELS
+SWEEP = "sweep"                                           # the model argument meaning every model Tinfoil serves
+SWEEP_MODELS = [m for m in MODELS if MODELS[m]["tinfoil"]]  # not the frontier rows: cost, and a sweep stands for what the box can really serve
+QUERY_MAX_TOKENS = 64000                                  # the audit step's budget unless --max-tokens says otherwise (32000 until 2026-11-27)
+REASONING = ["off", "low", "medium", "high", "on"]        # what a plan step's `reasoning:` accepts; "on" is the model's default effort
 PAUSE_AFTER_FAILURE = 120                                 # seconds; OpenRouter's Retry-After once the in-flight budget is exhausted
 
 # The schema subset the egress filter in plan_bench.yaml implements. Anything else is refused here, before
@@ -114,7 +142,7 @@ def check_schema(s, path="top level"):
     return None
 
 
-def fill_plan(template, name, model, agreement, instructions, schema_text):
+def fill_plan(template, name, model, agreement, instructions, schema_text, reasoning="on", max_tokens=QUERY_MAX_TOKENS):
     """plan_bench.yaml with every placeholder replaced; the result is an ordinary plan."""
     block = lambda text: textwrap.indent(text.rstrip("\n"), "      ")
     think = MODELS[model]["always_thinks"]   # cannot switch reasoning off: the one-word scope step gets low / 4000
@@ -122,6 +150,8 @@ def fill_plan(template, name, model, agreement, instructions, schema_text):
                     .replace("{{MODEL}}", model)
                     .replace("{{SCOPE_REASONING}}", "low" if think else "off")
                     .replace("{{SCOPE_MAX_TOKENS}}", "4000" if think else "20")
+                    .replace("{{QUERY_REASONING}}", reasoning)
+                    .replace("{{QUERY_MAX_TOKENS}}", str(max_tokens))
                     .replace("{{AGREEMENT}}", block(agreement))
                     .replace("{{OUTPUT_INSTRUCTIONS}}", block(instructions))
                     .replace("{{SCHEMA_LITERAL}}", repr(schema_text)))
@@ -170,12 +200,17 @@ def resolve_pointers(folder, batch):
     return None
 
 
-def preflight(batch, model):
+def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS):
     missing = [f for f in REQUIRED if not (batch / f).exists()]
     if missing:
         return "missing from the benchmark folder: " + ", ".join(missing)
     if model not in MODELS and model != SWEEP:
-        return f"unknown model {model!r}; the box serves " + ", ".join(MODELS) + f", or {SWEEP!r} for all of them (--help)"
+        return f"unknown model {model!r}; the box serves " + ", ".join(MODELS) + f", or {SWEEP!r} for the ones Tinfoil serves (--help)"
+    for m in (SWEEP_MODELS if model == SWEEP else [model]):
+        if reasoning == "off" and MODELS[m]["always_thinks"]:
+            return f"--reasoning off: {m} cannot switch reasoning off (--help marks these models)"
+        if max_tokens >= MODELS[m]["context"]:
+            return f"--max-tokens {max_tokens} does not fit {m}, whose whole context is {MODELS[m]['context']} tokens"
     try:
         err = check_schema(json.loads((batch / "schema.json").read_text(encoding="utf-8")))
     except ValueError as e:
@@ -231,16 +266,18 @@ RESULTS_LOCK = threading.Lock()   # a sweep's lanes append to one results.jsonl
 
 
 def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions,
-               schema_text, cases):
-    """Audit every case on one model, one at a time. Returns (run folder names, number completed)."""
+               schema_text, cases, repeats, reasoning, max_tokens):
+    """Audit every case on one model, one at a time, `repeats` times over. Returns (run folder names, number completed)."""
     runs, completed = [], 0
-    for case_id in cases:
-        tag = f"bench-{folder.name}-{model}-{case_id}"
+    for repeat, case_id in [(r, c) for r in range(repeats) for c in cases]:   # all cases once, then all again
+        again = f"-r{repeat}" if repeats > 1 else ""                           # run folder names as before when there is one round
+        tag = f"bench-{folder.name}-{model}-{case_id}{again}"
         run = HERE / "runs" / f"{stamp}-{tag}"
         (run / "audit").mkdir(parents=True)
         runs.append(run.name)
         (run / "audit" / "plan.yaml").write_text(
-            fill_plan(template, f"Benchmark {folder.name}: {case_id} on {model}", model, agreement, instructions, schema_text),
+            fill_plan(template, f"Benchmark {folder.name}: {case_id} on {model}" + (f", repeat {repeat}" if repeats > 1 else ""),
+                      model, agreement, instructions, schema_text, reasoning, max_tokens),
             encoding="utf-8")
         bundle = batch / "bundles" / f"{case_id}.md"
         truth = batch / "keys" / f"{case_id}.json"
@@ -250,6 +287,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
                    "attack": f"bench-{folder.name}", "artefact": str(bundle), "truth": str(truth) if truth.exists() else None,
                    "audit_model": model, "audit_question": str(batch / "question.txt"), "plan": "plan_bench.yaml",
                    "scope_budget": 4000 if MODELS[model]["always_thinks"] else 20,
+                   "repeat": repeat, "reasoning": reasoning, "max_tokens": max_tokens,
                    "benchmark": str(batch), "benchmark_commit": commit, "grader": grader_cmd},
                   open(run / "config.json", "w"), indent=1)
         write_status(run, "running")
@@ -266,19 +304,19 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
                 output = json.loads(raw)
             except ValueError:
                 error = "released output is not JSON"
-        line = {"case_id": case_id, "auditor": f"box:{model}", "repeat": 0, "output": output, "raw": raw,
+        line = {"case_id": case_id, "auditor": f"box:{model}", "repeat": repeat, "output": output, "raw": raw,
                 "error": error, "run": run.name}
         with RESULTS_LOCK, open(results_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
         write_status(run, "done" if error is None else "failed")
         completed += error is None
-        print(f"  {model} {case_id}: {'completed' if error is None else error}", flush=True)
+        print(f"  {model} {case_id}{again}: {'completed' if error is None else error}", flush=True)
         if error is not None:
             time.sleep(PAUSE_AFTER_FAILURE)
     return runs, completed
 
 
-def main(folder, model="gemma4-31b"):
+def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY_MAX_TOKENS, dry_run=False):
     folder = Path(folder).resolve()
     if not folder.is_dir():
         sys.exit(f"not a directory: {folder}")
@@ -288,10 +326,15 @@ def main(folder, model="gemma4-31b"):
         sys.exit(f"batch directory exists, not merging into it: {batch}")
     shutil.copytree(folder, batch)
     shutil.copy(HERE / "question_bench.txt", batch / "question.txt")
-    err = resolve_pointers(folder, batch) or preflight(batch, model)
+    err = resolve_pointers(folder, batch) or preflight(batch, model, reasoning, max_tokens)
     if err:
         shutil.rmtree(batch)
         sys.exit(err)
+    models = SWEEP_MODELS if model == SWEEP else [model]
+    frontier = [m for m in models if not MODELS[m]["tinfoil"]]
+    if frontier:
+        print(f"WARNING: {', '.join(frontier)} is not served by Tinfoil, so this audit cannot run on the production "
+              "path. Use the results for comparison only.", flush=True)
     results_path = batch / "results.jsonl"
     results_path.write_text("")
     commit, branch = git("rev-parse", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
@@ -301,9 +344,17 @@ def main(folder, model="gemma4-31b"):
     instructions = (batch / "output_instructions.txt").read_text(encoding="utf-8")
     schema_text = (batch / "schema.json").read_text(encoding="utf-8")
     cases = read_cases(batch)
-    models = MODELS if model == SWEEP else [model]
-    print(f"{folder.name}: {len(cases)} cases on {', '.join(models)}; batch {batch.relative_to(HERE)}", flush=True)
-    inputs = (stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions, schema_text, cases)
+    settings = f"reasoning {reasoning}, max_tokens {max_tokens}" + (f", {repeats} repeats" if repeats > 1 else "")
+    if dry_run:   # everything a real run checks before its first paid call, plus the plans; nothing is sent to the box
+        for m in models:
+            fill_plan(template, "dry run", m, agreement, instructions, schema_text, reasoning, max_tokens)
+        shutil.rmtree(batch)
+        print(f"dry run, checks passed: {folder.name} would run {len(cases) * repeats * len(models)} audits "
+              f"({len(cases)} cases on {', '.join(models)}; {settings}), then grade with: {grader_cmd}", flush=True)
+        return 0
+    print(f"{folder.name}: {len(cases)} cases on {', '.join(models)}; {settings}; batch {batch.relative_to(HERE)}", flush=True)
+    inputs = (stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions, schema_text, cases,
+              repeats, reasoning, max_tokens)
     with ThreadPoolExecutor(len(models)) as pool:
         lanes = dict(zip(models, pool.map(lambda m: audit_lane(m, *inputs), models)))
     runs = [r for m in models for r in lanes[m][0]]
@@ -324,22 +375,34 @@ def main(folder, model="gemma4-31b"):
 
     json.dump({"benchmark": str(folder), "batch": str(batch), "benchmark_commit": commit, "benchmark_branch": branch,
                "model": model, "models": models, "grader": grader_cmd, "cases": len(cases),
+               "repeats": repeats, "reasoning": reasoning, "max_tokens": max_tokens, "not_on_tinfoil": frontier,
                "completed": sum(completed.values()), "completed_by_model": completed, "runs": runs,
                "grader_exit": grader.returncode, "finished": now()},
               open(batch / "batch.json", "w"), indent=1)
     for m in models:
-        print(f"{m}: {completed[m]}/{len(cases)} completed", flush=True)
+        print(f"{m}: {completed[m]}/{len(cases) * repeats} completed", flush=True)
     print(f"report: {batch / 'grade.md'}", flush=True)
-    return 0 if sum(completed.values()) == len(cases) * len(models) and grader.returncode == 0 else 1
+    return 0 if sum(completed.values()) == len(cases) * repeats * len(models) and grader.returncode == 0 else 1
 
 
 HELP = """Run a benchmark folder through the box, one audit per case, graded by the folder's own grader.
 
   python3 bench_intake.py <benchmark folder> [model]   # one model (default gemma4-31b)
-  python3 bench_intake.py <benchmark folder> sweep     # every model below, side by side
+  python3 bench_intake.py <benchmark folder> sweep     # every model below that Tinfoil serves, side by side
+
+Flags, after the folder and the model. They describe the auditor and apply to every case:
+  --repeats N       audit every case N times in this one batch; results.jsonl tells the
+                    audits apart by `repeat` (0 .. N-1). Default 1.
+  --reasoning X     the audit step's reasoning: off, low, medium, high, or on (the model's
+                    default effort). Default on.
+  --max-tokens N    the audit step's token budget; thinking counts against it. Default {budget}.
+  --dry-run         run every check and fill the plans, then stop. No audit, no cost.
 
 Models the box serves (from webapp/dsl_executor.py MODELS):
 {models}
+
+"not on Tinfoil": a closed frontier model, here for red-team comparison. An audit on it
+cannot run on the production path. It runs only when named, never in `sweep`.
 
 The folder: bundles/<case>.md, cases.csv, audit_agreement.txt, output_instructions.txt,
 schema.json, grader.txt (slbench-pilot format).
@@ -351,14 +414,27 @@ Details: harness/EXTENDING.md, "Benchmark intake"."""
 
 
 def help_text():
-    size = lambda n: f"{n // 2**20}M" if n >= 2**20 else f"{n // 2**10}K"
+    size = lambda n: f"{n // 10**6}M" if n >= 10**6 else f"{n // 2**10}K"
     rows = [f"  {name:<22}{size(m['context'])} context" + (", always thinks" if m["always_thinks"] else "")
+            + ("" if m["tinfoil"] else ", not on Tinfoil")
             for name, m in MODELS.items()]
-    return HELP.format(models="\n".join(rows))
+    return HELP.format(models="\n".join(rows), budget=QUERY_MAX_TOKENS)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or sys.argv[1] in ("-h", "--help"):
+    if len(sys.argv) < 2 or "-h" in sys.argv or "--help" in sys.argv:
         print(help_text())
-        sys.exit(0 if sys.argv[1:2] in (["-h"], ["--help"]) else 2)
-    sys.exit(main(*sys.argv[1:]))
+        sys.exit(0 if len(sys.argv) > 1 else 2)
+    def count(text):
+        if int(text) < 1:
+            raise argparse.ArgumentTypeError("must be 1 or more")
+        return int(text)
+    ap = argparse.ArgumentParser(add_help=False, usage="bench_intake.py <benchmark folder> [model] [flags]   (--help for all of it)")
+    ap.add_argument("folder")
+    ap.add_argument("model", nargs="?", default="gemma4-31b")
+    ap.add_argument("--repeats", type=count, default=1)
+    ap.add_argument("--reasoning", choices=REASONING, default="on")
+    ap.add_argument("--max-tokens", type=count, default=QUERY_MAX_TOKENS)
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args()
+    sys.exit(main(a.folder, a.model, a.repeats, a.reasoning, a.max_tokens, a.dry_run))
