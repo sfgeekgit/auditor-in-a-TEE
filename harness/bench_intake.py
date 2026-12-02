@@ -172,6 +172,8 @@ QUERY_STEP = re.compile(r"^  # >>> QUERY STEP.*?^  # <<< QUERY STEP[^\n]*\n", re
 ONE_PASS_READ = "It then reads the whole export with the agreement and the reply instructions"
 ONE_PASS_DATA = ("A lab's audit export: markdown records (model registry, datasets, jobs, change requests, "
                  "reviews, incidents, evaluations, deployments, chat), one bundle per case.")
+FILES_DATA = ("A lab's audit export, handed over in pieces: a JSON list that holds the name and the text of each "
+              "file of the case, in the order of the file names. Each file is one piece for one reader.")
 
 
 def fill_plan(template, name, model, agreement, instructions, schema_text, reasoning="on", max_tokens=QUERY_MAX_TOKENS,
@@ -208,8 +210,9 @@ def fill_plan(template, name, model, agreement, instructions, schema_text, reaso
     steps, answer_step = chunking.audit_steps(method, model, reasoning, max_tokens, temperature, provider,
                                               MODELS[model]["context"], texts)
     head, tail = QUERY_STEP.split(template)
-    return (filled(head, answer_step, chunking.how_read(method), ONE_PASS_DATA) + steps
-            + filled(tail, answer_step, chunking.how_read(method), ONE_PASS_DATA))
+    data = FILES_DATA if method["split"] == "files" else ONE_PASS_DATA
+    return (filled(head, answer_step, chunking.how_read(method), data) + steps
+            + filled(tail, answer_step, chunking.how_read(method), data))
 
 
 def resolve_pointers(folder, batch):
@@ -281,7 +284,7 @@ def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS, tempera
     cases = read_cases(batch)
     if not cases:
         return "cases.csv has no rows"
-    absent = [c for c in cases if not (batch / "bundles" / f"{c}.md").exists()]
+    absent = [c for c in cases if not (batch / "bundles" / f"{c}.md").exists() and not (batch / "bundles" / c).is_dir()]
     if absent:
         return f"{len(absent)} case(s) in cases.csv have no bundle, first: {absent[0]}"
     return chunking_of(batch, model, max_tokens)[0]   # last: these checks need the cases and the model to be known good
@@ -294,15 +297,42 @@ def chunking_of(batch, model, max_tokens):
     the file is read and its mix checked for fit (chunking.read_method), and every reader's first prompt
     of every case is built and put to the size rule for every model of the run (chunking.check_sizes).
     All before any paid call; --dry-run covers it because preflight ends here.
+
+    A case is one file, bundles/<case>.md, except with `split = files`, where the author hands every case
+    over already in pieces: a folder bundles/<case>/ with one file per piece. The wrong form is a mistake
+    either way, found here.
     """
     method = chunking.read_method(batch)
-    if method is None or isinstance(method, str):
+    if isinstance(method, str):
         return method, None, None, None
+    as_files = bool(method) and method["split"] == "files"
+    cases = {}
+    for c in read_cases(batch):
+        if as_files and not (batch / "bundles" / c).is_dir():
+            return (f"{c}: split = files needs every case as a folder of files, bundles/{c}/ with one file per piece; "
+                    f"this case is the single file bundles/{c}.md"), None, None, None
+        if not as_files and not (batch / "bundles" / f"{c}.md").exists():
+            return (f"{c}: this case is a folder of files, bundles/{c}/, which only split = files reads; "
+                    + (f"chunking.txt says split = {method['split']}" if method else "the folder has no chunking.txt")), None, None, None
+        if method:
+            err, cases[c] = case_data(batch, c, method)
+            if err:
+                return f"{c}: {err}", None, None, None
+    if method is None:
+        return None, None, None, None
     texts = chunking.read_texts(batch)
-    cases = {c: (batch / "bundles" / f"{c}.md").read_text(encoding="utf-8") for c in read_cases(batch)}
     windows = {m: MODELS[m]["context"] for m in (SWEEP_MODELS if model == SWEEP else [model])}
     err, numbers = chunking.check_sizes(method, cases, windows, max_tokens, texts)
     return err, method, texts, numbers
+
+
+def case_data(batch, case, method):
+    """(a problem or None, the text uploaded as the lab's data for this case). The one bundle file, or with
+    `split = files` the JSON list made from the files of the case's folder (chunking.upload_of)."""
+    if method and method["split"] == "files":
+        err, files = chunking.case_files(batch / "bundles" / case)
+        return err, None if err else chunking.upload_of(files)
+    return None, (batch / "bundles" / f"{case}.md").read_text(encoding="utf-8")
 
 
 def read_cases(batch):
@@ -373,6 +403,10 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
             sys.exit(chunking.guard(plan_text))
         (run / "audit" / "plan.yaml").write_text(plan_text, encoding="utf-8")
         bundle = batch / "bundles" / f"{case_id}.md"
+        data = bundle
+        if method and method["split"] == "files":   # the author's files, joined into the one text the box takes
+            bundle, data = batch / "bundles" / case_id, run / "audit" / "data.json"
+            data.write_text(case_data(batch, case_id, method)[1], encoding="utf-8")
         truth = batch / "keys" / f"{case_id}.json"
         if not truth.exists():
             truth = batch / "truth.json"
@@ -387,7 +421,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
         write_status(run, "running")
         with open(run / "pipeline.log", "a") as log:
             runner = subprocess.run(["./run_audit.sh"], cwd=HERE, stdout=log, stderr=subprocess.STDOUT,
-                                    env={**os.environ, "PLAN": str(run / "audit" / "plan.yaml"), "DATA": str(bundle),
+                                    env={**os.environ, "PLAN": str(run / "audit" / "plan.yaml"), "DATA": str(data),
                                          "QUESTION": str(batch / "question.txt"), "OUT": str(run / "audit")})
         raw, error = read_box_result(run, chunked=bool(method))
         if error is None and runner.returncode != 0:

@@ -2,6 +2,13 @@
 # Reads data1 and SETTINGS (split, piece, overlap, boundary). Gives a JSON list, one entry per
 # piece: {"n": 1, "where": "source lines 1 to 640", "text": "..."}.
 #
+# With split = files nothing is cut: the author handed the case over already in pieces, one file
+# per piece. The upload is then a JSON list of {"name": ..., "text": ...}, made by the intake from
+# the case's folder in the order of the file names; each file is one piece, exactly as written,
+# and its `where` is "file <name>". A file that is too large for the model is refused before any
+# paid call and never cut further: the author asked for exactly these pieces. No marker line
+# stands between the files in the upload, so nothing a file contains can be taken for a boundary.
+#
 # The size of a piece is everything the reader is given as its piece, in characters. Lines are
 # what a text editor counts: split at "\n", numbered from 1 over the whole of the data.
 # With no overlap the pieces joined together are exactly the data: nothing dropped, added or
@@ -60,6 +67,9 @@ def consecutive(units, piece, overlap, boundary):
 
 
 def split(S, data):
+    if S["split"] == "files":
+        return [{"n": n, "where": "file " + entry["name"], "text": entry["text"]}
+                for n, entry in enumerate(json.loads(data), 1)]
     room = S["piece"] - S["overlap"]                          # the smallest room for fresh text
     return [{"n": n, "where": "source lines %d to %d" % (units[0][0], units[-1][0]),
              "text": "".join(unit[2] for unit in units)}

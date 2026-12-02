@@ -60,14 +60,20 @@ def paragraphs(count, size=400, start=1):
 
 
 def folder(name, chunking_txt, cases=None, agreement=AGREEMENT, instructions=INSTRUCTIONS, hints=None, files=None):
-    """A complete made-up test folder under TMP. `cases` is {case id: text}; `files` adds or replaces files."""
+    """A complete made-up test folder under TMP. `cases` is {case id: text}, or {case id: {file name: text}}
+    for a case handed over as files; `files` adds or replaces files of the test folder."""
     f = TMP / name
     if f.exists():
         shutil.rmtree(f)
     (f / "bundles").mkdir(parents=True)
     cases = {"case_a": paragraphs(20)} if cases is None else cases
     for case, text in cases.items():
-        (f / "bundles" / f"{case}.md").write_text(text, encoding="utf-8")
+        if isinstance(text, dict):                       # a case handed over as files: a folder, one file per piece
+            for name, part in text.items():
+                (f / "bundles" / case / name).parent.mkdir(parents=True, exist_ok=True)
+                (f / "bundles" / case / name).write_bytes(part if isinstance(part, bytes) else part.encode("utf-8"))
+        else:
+            (f / "bundles" / f"{case}.md").write_text(text, encoding="utf-8")
     (f / "cases.csv").write_text("case_id,approx_tokens\n" + "".join(f"{c},1\n" for c in cases), encoding="utf-8")
     (f / "audit_agreement.txt").write_text(agreement, encoding="utf-8")
     (f / "output_instructions.txt").write_text(instructions, encoding="utf-8")
@@ -584,6 +590,48 @@ check("a setting with a word that is not one of its choices", says(OWN + "agreem
       == "chunking.txt line 5: agreement = secret must be shown or hidden")
 check("the mix of an own-task folder has the default filled in",
       chunking.read_method(folder("own", OWN, files={"reader_task.txt": TASK}))["agreement"] == "shown")
+
+# ======================================================================================
+# A case handed over as files (spec 5.6, 6.2)
+# ======================================================================================
+FILES = "split = files\nread = findings\nrecombine = final reader\n"
+CASE = {"02-emails.md": "From: a\nTo: b\n\n[source lines 3-9]\n=== REPORT 1 of 2 ===\n" + TRICKY + "\n",
+        "01-policies.md": '[{"name": "x", "text": "this file looks like the upload itself"}]\n',
+        "10-logs.md": "a log line\n" * 50, "03-last.md": "no newline at the end",
+        ".notes": "a file whose name starts with a dot is not a piece"}
+f = folder("files", FILES, cases={"case_a": CASE, "case_b": {"only.md": "one file, one piece\n"}})
+err, method, texts, numbers = bi.chunking_of(f, "small-40k", BUDGET)
+upload = bi.case_data(f, "case_a", method)[1]
+names = ["01-policies.md", "02-emails.md", "03-last.md", "10-logs.md"]
+check("split = files: the upload written for a case reads back to the same names and texts, in the order of the names",
+      err is None and json.loads(upload) == [{"name": n, "text": CASE[n]} for n in names])
+files_plan = plan_for(f)
+model = Model()
+reply = box(files_plan, upload, model)
+pieces = json.loads(step_output(reply, "Split", files_plan))
+check("...the pieces are the files in that order, each equal to its file character for character, also one that holds marker-like lines, JSON or [[PIECE]]",
+      [(p["n"], p["where"], p["text"]) for p in pieces] == [(i, "file " + n, CASE[n]) for i, n in enumerate(names, 1)])
+check("...each reader is told the name of its file and holds the whole file, and the answer is released",
+      all(f"piece {i} of\n4 (file {n})" in model.prompts("reader", i)[0] and f"YOUR PIECE OF THE RECORDS\n\n{CASE[n]}\n\nEND OF YOUR PIECE" in model.prompts("reader", i)[0]
+          for i, n in enumerate(names, 1)) and reply["status"] == "completed" and "=== REPORT 2 of 4 (file 02-emails.md) ===" in model.prompts("final")[0])
+check("...a case whose folder holds one file gives one piece, and the numbers count files",
+      (numbers["pieces_min"], numbers["pieces_max"]) == (1, 4) and len(chunking.split_data(chunking.settings(method, 40000, BUDGET, texts), bi.case_data(f, "case_b", method)[1])) == 1)
+check("...the plan says that the upload is a JSON list of the case's files", "JSON list" in yaml.safe_load(files_plan)["data1_format"]["description"])
+check("a case that is one file under split = files is a mistake", (says(FILES) or "").startswith(
+      "case_a: split = files needs every case as a folder of files, bundles/case_a/ with one file per piece"))
+check("a case that is a folder under any other mix is a mistake", says(MIX, cases={"case_a": CASE})
+      == "case_a: this case is a folder of files, bundles/case_a/, which only split = files reads; chunking.txt says split = consecutive")
+check("...and so it is with no chunking.txt", says(None, cases={"case_a": CASE})
+      == "case_a: this case is a folder of files, bundles/case_a/, which only split = files reads; the folder has no chunking.txt")
+check("an empty file is a mistake", (says(FILES, cases={"case_a": {**CASE, "04-empty.md": ""}}) or "").startswith("case_a: bundles/case_a/04-empty.md is empty"))
+check("a file that is not text is a mistake", (says(FILES, cases={"case_a": {**CASE, "05.bin": b"\xff\xfe\x00\x01"}}) or "").startswith("case_a: bundles/case_a/05.bin is not text"))
+check("a folder inside the case's folder is a mistake", (says(FILES, cases={"case_a": {**CASE, "more/06.md": "x"}}) or "").startswith("case_a: bundles/case_a/more is a folder"))
+check("a line for piece is a mistake with split = files", says(FILES + "piece = 5000\n", cases={"case_a": CASE})
+      == "chunking.txt line 4: piece belongs to split = consecutive, not to split = files")
+too_big = says(FILES, model="tiny-20k", cases={"case_a": CASE, "case_b": {"01-small.md": "small\n", "02-huge.md": "a line of a huge file\n" * 1000}}) or ""
+check("a file too large for the model refuses the folder, naming the case, the file and the model; nothing is cut",
+      too_big.startswith("case_b: the prompt of the reader of piece 2 of 2 (file 02-huge.md) is ") and "does not fit tiny-20k" in too_big
+      and "A file is never cut" in too_big)
 
 # ======================================================================================
 # The plan (spec 9.1, 12.5)

@@ -56,6 +56,8 @@ OPTIONS = {
     "split": {
         "consecutive": {"needs": [], "gives": ["pieces", "in order"],
                         "says": "pieces in the order of the data, cut at paragraph starts where the size allows"},
+        "files": {"needs": [], "gives": ["pieces", "in order"],
+                  "says": "the author hands each case over already in pieces: a folder per case, one file per piece"},
     },
     "read": {
         "findings": {"needs": ["pieces"], "gives": ["words"],
@@ -158,6 +160,36 @@ def read_method(folder):
     return method
 
 
+def case_files(folder):
+    """A case handed over as files (split = files): (one line naming a problem, or None; the files as
+    [(name, text)] in the order of their names). Only the files directly in the case's folder count; a
+    file whose name starts with a dot is ignored. Read the way the CLI reads an upload, so the sizes
+    checked here are the sizes the box will see."""
+    folder, files = Path(folder), []
+    for path in sorted(folder.iterdir(), key=lambda p: p.name):
+        if path.name.startswith("."):
+            continue
+        where = f"bundles/{folder.name}/{path.name}"
+        if path.is_dir():
+            return f"{where} is a folder; only the files directly in a case's folder are its pieces", None
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            return f"{where} is not text (the files of a case must be UTF-8 text)", None
+        if not text.strip():
+            return f"{where} is empty; every file of a case is one piece for one reader", None
+        files.append((path.name, text))
+    if not files:
+        return f"bundles/{folder.name}/ holds no file", None
+    return None, files
+
+
+def upload_of(files):
+    """The one text the box is given for a case handed over as files: a JSON list of names and texts,
+    which the Split step reads back exactly. The box takes one text from each party."""
+    return json.dumps([{"name": name, "text": text} for name, text in files])
+
+
 def read_texts(folder):
     """The author's texts that a chunked audit uses, as they stand in the folder (never edited)."""
     text = lambda name: (Path(folder) / name).read_text(encoding="utf-8") if (Path(folder) / name).exists() else ""
@@ -217,10 +249,12 @@ def check_sizes(method, cases, windows, max_tokens, texts):
             prompt = common["reader_prompt"](S, piece, len(pieces))
             if not common["fits"](S, prompt):
                 size = len(prompt.encode("utf-8", "replace"))
+                advice = ("A file is never cut: hand the case over in smaller files, or use a smaller --max-tokens or a model "
+                          "with a larger window" if method["split"] == "files" else
+                          "Use a smaller piece, a smaller --max-tokens or a model with a larger window")
                 return (f"{case}: the prompt of the reader of piece {piece['n']} of {len(pieces)} ({piece['where']}) is "
                         f"{size} bytes and does not fit {smallest} (window {windows[smallest]} tokens, budget {max_tokens}; "
-                        f"a prompt may have {windows[smallest] - max_tokens - FRAME_TOKENS} bytes). "
-                        f"Use a smaller piece, a smaller --max-tokens or a model with a larger window"), None
+                        f"a prompt may have {windows[smallest] - max_tokens - FRAME_TOKENS} bytes). {advice}"), None
     # On paper: would the reports fit the final reader if every reader wrote as much as the wording asks?
     most = max(counts.values(), default=0)
     paper = [{"n": n, "where": "source lines 100000 to 100999", "status": "read", "report": "x" * REPORT_CHARS}

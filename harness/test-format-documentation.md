@@ -68,11 +68,11 @@ recombine = final reader
 
 Each line reads `name = value`. Blank lines and lines starting with `#` are ignored. Three lines say how the test is chunked, one choice each:
 
-- `split` — how the evidence is cut into pieces. Today: `consecutive` (pieces in the order of the evidence, cut at the start of a paragraph where the size allows).
+- `split` — how the evidence is cut into pieces. Today: `consecutive` (pieces in the order of the evidence, cut at the start of a paragraph where the size allows) or `files` (you hand each case over already in pieces, see below).
 - `read` — what each reader does with its piece. Today: `own task` (each reader does the task you wrote in `reader_task.txt`) or `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces).
 - `recombine` — how one answer is made. Today: `final reader` (one model call answers from the readers' reports).
 
-`piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000.
+`piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000. With `split = files` there is no `piece` line: your files are the pieces.
 
 With `read = own task`, put your task in a file `reader_task.txt` in the folder. Each reader gets the audit agreement, a note saying which piece it holds, your hints if you wrote any, its piece, and then your task, word for word. The harness never changes your text. If the readers should know only what your task tells them, add the line `agreement = hidden`: the readers are then not shown the audit agreement. The final reader always is. A task is not a hint: the task is the readers' instruction, and hints are advice that goes to every model call on top of it.
 
@@ -95,6 +95,30 @@ keys                    = ../approvals/keys
 
 The folder name is what tells the results apart, so pick a name that says how the test is chunked. Nothing about chunking is a command-line flag.
 
+### Handing a case over already in pieces
+
+With `split = files` you cut the evidence yourself. Each case is then a folder in `bundles`, named after the case, in place of the one `.md` file:
+
+```text
+bundles/case_07/01-policies.md
+bundles/case_07/02-email-march.md
+bundles/case_07/03-email-april.md
+bundles/case_07/04-job-logs.md
+```
+
+```text
+# chunking.txt
+split     = files
+read      = findings
+recombine = final reader
+```
+
+- Each file is one piece and goes whole to one reader. The reader is told the name of its file.
+- The pieces are in the order of the file names, so number the files to set the order.
+- Give every case of the test this way. Only the files directly in the case's folder count; each must be text and must not be empty. A file whose name starts with a dot is ignored.
+- The harness never cuts your files. If a file is too large for the model, the test is refused before any paid call, and the message names the case, the file and the model. Use smaller files, a model with a larger context, or a smaller `--max-tokens`.
+- `bundles`, or the folder of one case, can be shared by pointer like any other part.
+
 ### Advice for the readers: `chunking_hints.txt`
 
 Use `chunking_hints.txt` for plain-English advice that helps when the evidence is read in pieces. For example: “An exception may appear in a later thread. Keep the thread ID and effective date with the passage it explains.” In a chunked test every reader and the final reader are given your hints, word for word. A test without `chunking.txt` ignores the file.
@@ -109,4 +133,4 @@ To see what happened inside a case, open its trace file. The batch folder has a 
 
 This works because the test server shows everything that happens inside an audit. That is right for synthetic data and would be wrong for real data; a production auditor would release the answer and nothing else.
 
-Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task) and `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording).
+Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task), `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording) and `/opt/loyalty/bench-dev/hard-files` (cases handed over as files).

@@ -745,7 +745,8 @@ option what it needs from the step before it and what it gives to the step after
 words (`pieces`, `in order`, `words`, `answers`). The fit check is one comparison per join:
 everything an option needs must be among the things the step before gives. A mix that cannot run
 is refused before any paid call, naming the line. The check does not judge whether a mix is wise.
-Built so far: `split = consecutive`; `read = findings` and `read = own task` (the author's own
+Built so far: `split = consecutive` and `split = files` (a case handed over already in pieces);
+`read = findings` and `read = own task` (the author's own
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`);
 `recombine = final reader`; and the setting `piece`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
@@ -838,6 +839,20 @@ that nobody believes a task is in effect when it is not. Deliberately not there:
 wording for the final reader, a reader's prompt with none of the harness's text around it, and
 hiding the agreement from readers that use the harness's wording (its tasks speak of "the audit
 described at the top" and need it).
+
+**A case handed over as files** (`split = files`; Nick, 2026-12-01). The author cuts the data and
+the harness does not: a case is a folder `bundles/<case>/`, each file in it is one piece, in the
+order of the file names, and every case of the test is given this way (a single `.md` under
+`split = files` is a mistake, and so is a folder under any other mix or with no `chunking.txt`;
+`chunking_of` in `bench_intake.py` checks the form, `case_files` in `chunking.py` the files). The
+box takes one text from each party, so the intake joins the files into one upload, a JSON list of
+names and texts, written to the run folder as `audit/data.json` and given to `run_audit.sh` as the
+lab's data; the run record names the case's folder as what was audited, and the plan's
+description of the lab's data says what the upload is. `split.py` reads the list back exactly.
+Rejected: a marker line between pieces inside the one data file (awkward for the author, and a
+marker can turn up in the data), and cutting a file that is too large (the author asked for
+exactly these pieces; changing them quietly would test something the author did not write, so
+the folder is refused, naming the case, the file and the model).
 
 **The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `read_own.txt`,
 `final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a

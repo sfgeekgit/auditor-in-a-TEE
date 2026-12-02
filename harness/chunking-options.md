@@ -98,6 +98,37 @@ the largest case make, and the largest number of model calls the run will make.
   Required, with no default, because it decides how many model calls a case costs.
 - **How well it works.** Not measured yet.
 
+### `files`
+
+- **What it does.** The author hands each case over already in pieces. A case is a folder in
+  `bundles`, named after the case, in place of the one `.md` file, and each file in it is one
+  piece, given whole to one reader, exactly as the author wrote it:
+
+  ```text
+  bundles/case_07/01-policies.md
+  bundles/case_07/02-email-march.md
+  bundles/case_07/03-email-april.md
+  bundles/case_07/04-job-logs.md
+  ```
+
+  The pieces are in the order of the file names, so numbering the files sets the order. Nothing is
+  cut, joined or moved by the harness. Each reader is told the name of its file. Every case of the
+  test is given this way. Only the files directly in the case's folder count; each must be text
+  and not empty; a file whose name starts with a dot is ignored.
+- **What the readers see.** One of the author's files each.
+- **What it can lose by construction.** Whatever the author's cut separates. Whoever cuts the data
+  decides what each reader sees together; in a real audit that is the party whose data it is. So a
+  split that a party hands over is itself something to test.
+- **A piece that is too large is refused, never cut.** If a file does not pass the size rule for
+  the model of the run, the folder is refused before any paid call, and the message names the
+  case, the file and the model. The same files may suit a model with a larger window, or a smaller
+  `--max-tokens`.
+- **Settings.** None. `piece` is not used, and a line for it is a mistake.
+- **How it reaches the box.** The box takes one text from each party, so for the upload the intake
+  joins the files of a case into one text, a JSON list that holds each file's name and text
+  (`audit/data.json` in the run folder). The `Split` step reads that list back exactly.
+- **How well it works.** Not measured yet.
+
 ## Step 2: read
 
 ### `own task`
@@ -152,7 +183,7 @@ the largest case make, and the largest number of model calls the run will make.
 ## Writing `chunking.txt`
 
 One `name = value` on a line. Blank lines and lines starting with `#` are ignored. `split`, `read`
-and `recombine` are always required, and so is `piece`. With `read = own task` the folder must also
+and `recombine` are always required, and so is `piece`, except with `split = files`. With `read = own task` the folder must also
 hold `reader_task.txt`; with any other way to read it must not, since the file would not be used.
 Every mistake is found before any paid call, and the message names the line:
 
