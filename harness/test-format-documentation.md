@@ -38,7 +38,25 @@ The harness copies shared parts into the batch folder under their destination na
 
 A test runs in one pass unless its folder holds `chunking.txt`. With that file the harness runs the test as a chunked audit: inside the box the evidence is cut into pieces, a separate reader (one model call) reads each piece, and a final reader, which sees what the readers wrote and not the evidence, gives the answer in your output format. You change nothing else in the folder, and your grader runs as before.
 
-A first example:
+Two examples. In the first you tell the readers what to do, in your own words. This is the usual way when you know what the readers should look for:
+
+```text
+# chunking.txt
+split     = consecutive
+piece     = 100000
+read      = own task
+recombine = final reader
+```
+
+```text
+# reader_task.txt
+List every model version that this part of the records shows as approved,
+and every model version that it shows as used in a training run. For each,
+give the record it is in and the date. Do not judge whether anything was
+wrong. If this part shows neither, say so in one line.
+```
+
+In the second the harness tells the readers what to do, with its own general wording. Use it when you have no better instruction to give:
 
 ```text
 # chunking.txt
@@ -51,10 +69,12 @@ recombine = final reader
 Each line reads `name = value`. Blank lines and lines starting with `#` are ignored. Three lines say how the test is chunked, one choice each:
 
 - `split` — how the evidence is cut into pieces. Today: `consecutive` (pieces in the order of the evidence, cut at the start of a paragraph where the size allows).
-- `read` — what each reader does with its piece. Today: `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces).
+- `read` — what each reader does with its piece. Today: `own task` (each reader does the task you wrote in `reader_task.txt`) or `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces).
 - `recombine` — how one answer is made. Today: `final reader` (one model call answers from the readers' reports).
 
 `piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000.
+
+With `read = own task`, put your task in a file `reader_task.txt` in the folder. Each reader gets the audit agreement, a note saying which piece it holds, your hints if you wrote any, its piece, and then your task, word for word. The harness never changes your text. If the readers should know only what your task tells them, add the line `agreement = hidden`: the readers are then not shown the audit agreement. The final reader always is. A task is not a hint: the task is the readers' instruction, and hints are advice that goes to every model call on top of it.
 
 More options are being added. `python3 bench_intake.py --help` lists the ones that work, and `harness/chunking-options.md` explains each.
 
@@ -89,4 +109,4 @@ To see what happened inside a case, open its trace file. The batch folder has a 
 
 This works because the test server shows everything that happens inside an audit. That is right for synthetic data and would be wrong for real data; a production auditor would release the answer and nothing else.
 
-A working example is on the server at `/opt/loyalty/bench-dev/hard-pointers-chunked`.
+Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task) and `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording).

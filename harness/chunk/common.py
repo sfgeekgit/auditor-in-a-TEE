@@ -35,6 +35,7 @@ NOT_READ = "NOT READ. The reader of this piece failed. Nothing is known about th
 HINTS_HEADING = "ADVICE FROM THE AUTHOR OF THIS AUDIT, FOR AN AUDIT THAT IS READ IN PIECES"
 WHAT = {   # the sentence that tells the final reader what kind of thing the readers handed forward
     "findings": "Each reader reported what its piece shows.",
+    "own task": "Each reader was given a task written by the author of this audit. What each reader wrote is below.",
 }
 
 
@@ -54,15 +55,18 @@ def hints_block(S):
 
 
 def reader_start(S, piece, count):
-    """The start of every prompt a reader gets, up to the end of its piece. The same text in each of its calls."""
+    """The start of every prompt a reader gets, up to the end of its piece. The same text in each of its calls.
+    With `agreement = hidden` (only possible when the author wrote the readers' task) the readers are not
+    shown the agreement; the final reader always is."""
     return fill(S["wording"]["reader_start"], {
-        "AGREEMENT": S["agreement"].rstrip("\n"), "COUNT": str(count), "NUMBER": str(piece["n"]),
+        "AGREEMENT": S["agreement"].rstrip("\n") if S["agreement_shown"] else "", "COUNT": str(count), "NUMBER": str(piece["n"]),
         "WHERE": piece["where"], "MARKS": "", "HINTS": hints_block(S), "SHARED": "", "PIECE": piece["text"]}).lstrip("\n")
 
 
 def reader_prompt(S, piece, count):
-    """A reader's first prompt: the start, then the task of this way of reading."""
-    return reader_start(S, piece, count) + fill(S["wording"]["task"], {})
+    """A reader's first prompt: the start, then the task of this way of reading. With `read = own task`
+    the task is the author's own text (reader_task.txt), word for word, under a heading that says so."""
+    return reader_start(S, piece, count) + fill(S["wording"]["task"], {"TASK": S["task"]})
 
 
 def call(S, ask, prompt):

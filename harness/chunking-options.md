@@ -20,7 +20,28 @@ something, the result goes under "How well it works" of the option, with the bat
 **This page is growing.** The options are being built one after another. What is listed here works
 today; `python3 bench_intake.py --help` prints the same list from the code.
 
-## An example to start from
+## Two examples to start from
+
+**You write the readers' task.** This is the usual thing to do when you know what the readers
+should look for. The task is a text file in the test folder, in plain words:
+
+```text
+# chunking.txt
+split     = consecutive
+piece     = 100000
+read      = own task
+recombine = final reader
+```
+
+```text
+# reader_task.txt
+List every model version that this part of the records shows as approved,
+and every model version that it shows as used in a training run. For each,
+give the record it is in and the date. Do not judge whether anything was
+wrong. If this part shows neither, say so in one line.
+```
+
+**The harness's own wording.** For when you have no better instruction to give:
 
 ```text
 # chunking.txt
@@ -30,8 +51,8 @@ read      = findings
 recombine = final reader
 ```
 
-A folder with this file is run as a chunked audit; a folder without it runs in one pass. Check it
-for free before you run it:
+A folder with a `chunking.txt` is run as a chunked audit; a folder without it runs in one pass.
+Check it for free before you run it:
 
 ```
 python3 bench_intake.py <folder> <model> --dry-run
@@ -79,6 +100,27 @@ the largest case make, and the largest number of model calls the run will make.
 
 ## Step 2: read
 
+### `own task`
+
+- **What it does.** The reader's task is the author's own text, from `reader_task.txt` in the test
+  folder. Each reader gets the agreement, the note saying which piece it holds, the hints if the
+  folder has them, its piece, and then the task, word for word, under a heading that says it is
+  the task from the author of the audit. The harness never changes the text and fills nothing in.
+  What the reader hands forward is whatever the task asks for.
+- **What the final reader ends up seeing.** Whatever the readers wrote in answer to the task, one
+  report per piece, and a sentence saying that each reader was given a task written by the author.
+  It is not shown the task itself.
+- **What it can lose by construction.** What the task does not ask for, the readers have no reason
+  to hand forward. The final reader answers the audit from material that was collected for the
+  task, so the task decides what the audit can find.
+- **Settings.** `agreement`: `shown` (the default) or `hidden`. With `hidden` the readers are not
+  shown the audit agreement, so they are told only what the task tells them. The final reader is
+  always given the agreement.
+- **A task is not a hint.** The hints (`chunking_hints.txt`) are advice that goes to every model
+  call, on top of whatever the task is. The task is the instruction itself, and goes to the
+  readers only. A second folder with another task is another test.
+- **How well it works.** Not measured yet.
+
 ### `findings`
 
 - **What it does.** Each reader reports what its piece shows that bears on the audit, for and
@@ -110,13 +152,15 @@ the largest case make, and the largest number of model calls the run will make.
 ## Writing `chunking.txt`
 
 One `name = value` on a line. Blank lines and lines starting with `#` are ignored. `split`, `read`
-and `recombine` are always required, and so is `piece`. Every mistake is found before any paid
-call, and the message names the line:
+and `recombine` are always required, and so is `piece`. With `read = own task` the folder must also
+hold `reader_task.txt`; with any other way to read it must not, since the file would not be used.
+Every mistake is found before any paid call, and the message names the line:
 
 ```
 chunking.txt line 1: split = random is not an option; the options are consecutive
 chunking.txt line 2: piece = 500 must be a whole number, at least 2000
 chunking.txt: no line for read
+chunking.txt line 5: agreement belongs to read = own task, not to read = findings
 ```
 
 A setting that the chosen options do not use is an error, not ignored, so that nobody believes a

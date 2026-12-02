@@ -745,8 +745,9 @@ option what it needs from the step before it and what it gives to the step after
 words (`pieces`, `in order`, `words`, `answers`). The fit check is one comparison per join:
 everything an option needs must be among the things the step before gives. A mix that cannot run
 is refused before any paid call, naming the line. The check does not judge whether a mix is wise.
-Built so far: `split = consecutive`, `read = findings`, `recombine = final reader`, and the
-setting `piece`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
+Built so far: `split = consecutive`; `read = findings` and `read = own task` (the author's own
+task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`);
+`recombine = final reader`; and the setting `piece`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
 
 **Adding an option:** one entry in `OPTIONS` (and its settings in `SETTINGS`), its code or its
@@ -824,8 +825,22 @@ gets `traces/`, one plain text file per case (`<model>-<case>.txt`, with `-r<n>`
 what a researcher opens to see what happened in a case. How to read a grade over a batch with
 partial cases is in `chunking-options.md`, "A partial case".
 
-**The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `final.txt` so
-far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
+**The author's own task** (`read = own task`; Nick, 2026-12-01: very important, and the
+documentation leads with it). The author says, as part of the test, exactly what the readers are
+to do, in a text file `reader_task.txt`. It reaches every reader word for word, last in the
+prompt, under a heading that says it is the task from the author; nothing in it is filled in and
+nothing is edited. It is the usual way to chunk a test when the author knows what the readers
+should look for; the harness's own ways of reading are for when the author has no better
+instruction. `agreement = hidden` leaves the agreement out of what the readers get, so that they
+are told only what the task tells them; the final reader is always given it. The folder must hold
+the file with `own task` and must not hold it otherwise, both checked before any paid call, so
+that nobody believes a task is in effect when it is not. Deliberately not there: the author's own
+wording for the final reader, a reader's prompt with none of the harness's text around it, and
+hiding the agreement from readers that use the harness's wording (its tasks speak of "the audit
+described at the top" and need it).
+
+**The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `read_own.txt`,
+`final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
 change of wording can change results, so note each change here with its date. 2026-12-02: first
 wording, as drafted in section 19 of the spec.
 

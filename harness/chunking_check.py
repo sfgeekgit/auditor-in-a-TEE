@@ -93,12 +93,12 @@ def says(chunking_txt, model="small-40k", **kw):
 
 def plan_for(f, model="small-40k"):
     """The plan the intake fills for a folder, as text."""
-    err, method, hints, numbers = bi.chunking_of(f, model, BUDGET)
+    err, method, texts, numbers = bi.chunking_of(f, model, BUDGET)
     assert err is None, err
     return bi.fill_plan((HERE / "plan_bench.yaml").read_text(encoding="utf-8"), "check", model,
                         (f / "audit_agreement.txt").read_text(encoding="utf-8"),
                         (f / "output_instructions.txt").read_text(encoding="utf-8"),
-                        (f / "schema.json").read_text(encoding="utf-8"), max_tokens=BUDGET, method=method, hints=hints)
+                        (f / "schema.json").read_text(encoding="utf-8"), max_tokens=BUDGET, method=method, texts=texts)
 
 
 class Model:
@@ -406,7 +406,8 @@ check("the split always ends, also on awkward data", all(pieces_of(d, 2000) is n
 # ======================================================================================
 # The size rule (spec 7)
 # ======================================================================================
-S = chunking.settings({"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000}, 20000, BUDGET, AGREEMENT, "", INSTRUCTIONS)
+TEXTS = {"agreement": AGREEMENT, "output_instructions": INSTRUCTIONS, "hints": "", "task": ""}
+S = chunking.settings({"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000}, 20000, BUDGET, TEXTS)
 check("the size rule counts bytes: a thousand characters of three bytes each count as three thousand",
       chunking.common["fits"]({**S, "window": 3000 + chunking.FRAME_TOKENS + BUDGET}, "\u8a18" * 1000)
       and not chunking.common["fits"]({**S, "window": 3000 + chunking.FRAME_TOKENS + BUDGET - 1}, "\u8a18" * 1000))
@@ -419,11 +420,11 @@ bi.SWEEP_MODELS[:] = ["small-40k", "tiny-20k"]
 check("with sweep, the model that cannot take the prompt is named", "does not fit tiny-20k" in (says(big, model=bi.SWEEP, cases={"case_b": paragraphs(100)}) or ""))
 bi.SWEEP_MODELS[:] = [m for m in bi.MODELS if bi.MODELS[m]["tinfoil"] and m not in ("tiny-20k", "small-40k")]
 many = folder("many", MIX, cases={"case_a": paragraphs(20), "case_b": paragraphs(40)})
-err, method, hints, numbers = bi.chunking_of(many, "small-40k", BUDGET)
+err, method, texts, numbers = bi.chunking_of(many, "small-40k", BUDGET)
 check("a mix that passes gives the numbers the dry run prints, and the pieces are what split.py makes",
       err is None and numbers["pieces_min"] == len(pieces_of(paragraphs(20), 2000)) and numbers["pieces_max"] == len(pieces_of(paragraphs(40), 2000))
       and numbers["calls"] == numbers["pieces_min"] + numbers["pieces_max"] + 4 and numbers["warning"] is None)
-err, method, hints, numbers = bi.chunking_of(many, "tiny-20k", BUDGET)
+err, method, texts, numbers = bi.chunking_of(many, "tiny-20k", BUDGET)
 check("a mix that fits only if readers write less than asked gives the warning and is not refused",
       err is None and numbers["warning"].startswith("WARNING: if every reader hands forward as much as it is asked to, the final reader cannot hold it"))
 
@@ -550,6 +551,39 @@ check("...and the agreement, the hints, the reports and the output instructions 
       and final.endswith(INSTRUCTIONS + "Instructions " + TRICKY + "\n") and "A record that holds" not in final and reply["status"] == "completed")
 check("without a hints file no prompt has the advice heading", all("ADVICE FROM THE AUTHOR" not in p for k, n, p in Model().calls)
       and "ADVICE FROM THE AUTHOR" not in chunking.common["reader_prompt"](S, {"n": 1, "where": "w", "text": "t"}, 1))
+
+# ======================================================================================
+# The author's own task for the readers (spec 5.7)
+# ======================================================================================
+OWN = "split = consecutive\npiece = 2000\nread = own task\nrecombine = final reader\n"
+TASK = "List every record id in this part, with its date.\nDo not judge anything. " + TRICKY + "\n"
+f = folder("own", OWN, files={"reader_task.txt": TASK})
+own_plan = plan_for(f)
+model = Model()
+reply = box(own_plan, (f / "bundles" / "case_a.md").read_text(), model)
+check("read = own task: every reader's prompt ends with the text of reader_task.txt, word for word, under the heading that says it is the task",
+      len(model.prompts("reader")) == 5 and all(p.endswith("END OF YOUR PIECE\n\nYOUR TASK, FROM THE AUTHOR OF THIS AUDIT\n\n" + TASK) for p in model.prompts("reader")))
+check("...the readers are shown the agreement by default, and the final reader is told that the readers had the author's task",
+      all(p.startswith(AGREEMENT) for p in model.prompts("reader")) and reply["status"] == "completed"
+      and "Each reader was given a task written by the author of this audit." in model.prompts("final")[0]
+      and "List every record id" not in model.prompts("final")[0])
+f = folder("own-hidden", OWN + "agreement = hidden\n", files={"reader_task.txt": TASK})
+model = Model()
+reply = box(plan_for(f), (f / "bundles" / "case_a.md").read_text(), model)
+check("agreement = hidden: no reader's prompt holds the agreement, and the final reader's prompt still does",
+      all("CLAIM" not in p and p.startswith("HOW YOU ARE READING THE RECORDS") for p in model.prompts("reader"))
+      and model.prompts("final")[0].startswith(AGREEMENT) and reply["status"] == "completed")
+check("read = own task without reader_task.txt is a mistake", says(OWN)
+      == "chunking.txt line 3: read = own task needs the readers' task in reader_task.txt; there is no such file in the folder")
+check("...and so is an empty one", (says(OWN, files={"reader_task.txt": " \n"}) or "").endswith("that file is empty"))
+check("a reader_task.txt under another way to read is a mistake, since it would not be used",
+      (says(MIX, files={"reader_task.txt": TASK}) or "").startswith("chunking.txt line 3: the folder has a reader_task.txt, which only read = own task uses"))
+check("a setting that the chosen options do not use is an error", says(MIX + "agreement = hidden\n")
+      == "chunking.txt line 5: agreement belongs to read = own task, not to read = findings")
+check("a setting with a word that is not one of its choices", says(OWN + "agreement = secret\n", files={"reader_task.txt": TASK})
+      == "chunking.txt line 5: agreement = secret must be shown or hidden")
+check("the mix of an own-task folder has the default filled in",
+      chunking.read_method(folder("own", OWN, files={"reader_task.txt": TASK}))["agreement"] == "shown")
 
 # ======================================================================================
 # The plan (spec 9.1, 12.5)

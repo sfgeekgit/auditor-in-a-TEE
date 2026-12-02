@@ -44,7 +44,7 @@ FRAME_TOKENS = 200
 # What the wording asks the readers to write, in characters. Used only for the estimates printed
 # before a run (and, from the group chat on, for deciding when a chat is full). If a wording file
 # changes the number of words it asks for, change the matching number here.
-REPORT_CHARS = 3000        # about 400 words (read_findings.txt)
+REPORT_CHARS = 3000        # about 400 words (read_findings.txt); for `own task` the same number is a plain guess
 
 # The options. Each says what it needs from the step before it and what it gives to the step after
 # it, in four words: "pieces" (one text per piece), "in order" (the pieces follow the order of the
@@ -60,6 +60,8 @@ OPTIONS = {
     "read": {
         "findings": {"needs": ["pieces"], "gives": ["words"],
                      "says": "each reader reports what its piece shows, for and against, and its open questions"},
+        "own task": {"needs": ["pieces"], "gives": ["words"],
+                     "says": "each reader does the task that the test's author wrote in reader_task.txt"},
     },
     "recombine": {
         "final reader": {"needs": ["words"], "gives": [],
@@ -70,9 +72,12 @@ STEPS = ["split", "read", "recombine"]
 
 # The settings. `of` lists the options a setting belongs to as (step, option). A setting given for a
 # mix that does not use it is an error, not ignored, so that nobody believes it is in effect.
+# A setting is a whole number with `low` and `high`, or one of `choices`. `default` None means required.
 SETTINGS = {
     "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
               "says": "the largest size of a piece, in characters; required, no default"},
+    "agreement": {"of": [("read", "own task")], "default": "shown", "choices": ["shown", "hidden"],
+                  "says": "shown or hidden: whether the readers are shown the audit agreement (the final reader always is); default shown"},
 }
 
 
@@ -122,6 +127,11 @@ def read_method(folder):
                 return f"chunking.txt: no line for {name} ({step} = {method[step]} needs it)"
             method[name] = s["default"]
             continue
+        if "choices" in s:
+            method[name] = values[name]
+            if values[name] not in s["choices"]:
+                return f"chunking.txt line {at[name]}: {name} = {values[name]} must be {' or '.join(s['choices'])}"
+            continue
         try:
             method[name] = int(values[name])
         except ValueError:
@@ -137,18 +147,36 @@ def read_method(folder):
                         "answers": "an answer per piece in the audit's own format"}[need]
                 return (f"chunking.txt line {at[step]}: {step} = {method[step]} needs {what}; "
                         f"{before} = {method[before]} does not give that")
+    # The author's own task for the readers: there with `read = own task`, and only then.
+    task = Path(folder) / "reader_task.txt"
+    if method["read"] == "own task" and not (task.exists() and task.read_text(encoding="utf-8").strip()):
+        return (f"chunking.txt line {at['read']}: read = own task needs the readers' task in reader_task.txt; "
+                + ("that file is empty" if task.exists() else "there is no such file in the folder"))
+    if method["read"] != "own task" and task.exists():
+        return (f"chunking.txt line {at['read']}: the folder has a reader_task.txt, which only read = own task uses; "
+                f"with read = {method['read']} it would not reach the readers")
     return method
 
 
-def settings(method, model_window, max_tokens, agreement, hints, instructions):
+def read_texts(folder):
+    """The author's texts that a chunked audit uses, as they stand in the folder (never edited)."""
+    text = lambda name: (Path(folder) / name).read_text(encoding="utf-8") if (Path(folder) / name).exists() else ""
+    return {"agreement": text("audit_agreement.txt"), "output_instructions": text("output_instructions.txt"),
+            "hints": text("chunking_hints.txt"), "task": text("reader_task.txt")}
+
+
+def settings(method, model_window, max_tokens, texts):
     """SETTINGS of the plan's programs: the mix, the numbers of the size rule, the wording and the
-    author's texts. All of it goes into the signed plan."""
+    author's texts (`texts`, from read_texts). All of it goes into the signed plan."""
     wording = lambda name: (CHUNK / "wording" / f"{name}.txt").read_text(encoding="utf-8")
-    return {**method, "overlap": 0, "boundary": None,
+    task = {"own task": "read_own"}.get(method["read"], "read_" + method["read"])
+    return {"split": method["split"], "read": method["read"], "recombine": method["recombine"],
+            "piece": method.get("piece"), "overlap": 0, "boundary": None,
+            "agreement_shown": method.get("agreement", "shown") == "shown",
             "window": model_window, "max_tokens": max_tokens, "frame_tokens": FRAME_TOKENS, "at_once": READERS_AT_ONCE,
-            "agreement": agreement, "hints": hints, "output_instructions": instructions,
-            "wording": {"reader_start": wording("reader_start"), "task": wording(f"read_{method['read']}"),
-                        "final": wording("final")}}
+            "agreement": texts["agreement"], "hints": texts["hints"], "output_instructions": texts["output_instructions"],
+            "task": texts["task"],
+            "wording": {"reader_start": wording("reader_start"), "task": wording(task), "final": wording("final")}}
 
 
 def step_code(program, S):
@@ -174,13 +202,13 @@ def calls_per_case(method, pieces):
     return 1 + pieces + 1
 
 
-def check_sizes(method, cases, windows, max_tokens, agreement, hints, instructions):
+def check_sizes(method, cases, windows, max_tokens, texts):
     """The size checks before any paid call. `cases` is {case id: the data as it will be uploaded},
     `windows` is {model: context window in tokens}. Every reader's first prompt is built in full,
     exactly as the box will build it, and put to the size rule for every model of the run.
     Returns (one line naming a prompt that does not fit, or None; the numbers the intake prints)."""
     smallest = min(windows, key=windows.get)
-    S = settings(method, windows[smallest], max_tokens, agreement, hints, instructions)
+    S = settings(method, windows[smallest], max_tokens, texts)
     counts = {}
     for case, data in cases.items():
         pieces = split_data(S, data)
@@ -219,11 +247,11 @@ def how_read(method):
             "reader answer from what the readers hand forward, with the agreement and the reply instructions")
 
 
-def audit_steps(method, model, reasoning, max_tokens, temperature, provider, window, agreement, hints, instructions):
+def audit_steps(method, model, reasoning, max_tokens, temperature, provider, window, texts):
     """The text of the plan steps that take the place of the query step of plan_bench.yaml, and the
     number of the step whose output the egress filter must read. Every Python step is compiled
     before this returns, so a plan with a syntax error can never be sent."""
-    S = settings(method, window, max_tokens, agreement, hints, instructions)
+    S = settings(method, window, max_tokens, texts)
     asking = (f'    model: "{model}"\n    max_tokens: {max_tokens}\n    reasoning: {reasoning}\n'
               f"    temperature: {json.dumps(temperature)}\n    provider: {json.dumps(provider)}\n    inputs: [ask]\n")
     steps = [

@@ -175,11 +175,12 @@ ONE_PASS_DATA = ("A lab's audit export: markdown records (model registry, datase
 
 
 def fill_plan(template, name, model, agreement, instructions, schema_text, reasoning="on", max_tokens=QUERY_MAX_TOKENS,
-              temperature=None, provider=None, method=None, hints=""):
+              temperature=None, provider=None, method=None, texts=None):
     """plan_bench.yaml with every placeholder replaced; the result is an ordinary plan.
 
     Without a mix (`method`, what chunking.txt says) this is the one-pass plan, as before. With one, the
-    steps from chunking.audit_steps take the place of the marked query step. They hold the author's texts,
+    steps from chunking.audit_steps take the place of the marked query step. They hold the author's texts
+    (`texts`, from chunking.read_texts: the agreement, the output instructions, the hints, the readers' task),
     and they are joined in last, after every other place has been filled, so that a name such as the
     schema's place, standing by chance in an agreement or a hint, is never filled in.
     """
@@ -205,7 +206,7 @@ def fill_plan(template, name, model, agreement, instructions, schema_text, reaso
     if not method:
         return filled(template, 1, ONE_PASS_READ, ONE_PASS_DATA)
     steps, answer_step = chunking.audit_steps(method, model, reasoning, max_tokens, temperature, provider,
-                                              MODELS[model]["context"], agreement, hints, instructions)
+                                              MODELS[model]["context"], texts)
     head, tail = QUERY_STEP.split(template)
     return (filled(head, answer_step, chunking.how_read(method), ONE_PASS_DATA) + steps
             + filled(tail, answer_step, chunking.how_read(method), ONE_PASS_DATA))
@@ -287,23 +288,21 @@ def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS, tempera
 
 
 def chunking_of(batch, model, max_tokens):
-    """(a problem as one line or None, the mix, the hints, the numbers to print) for a folder's batch copy.
+    """(a problem as one line or None, the mix, the author's texts, the numbers to print) for a folder's batch copy.
 
-    A folder without chunking.txt gives (None, None, "", None) and runs in one pass. For a folder with it:
+    A folder without chunking.txt gives (None, None, None, None) and runs in one pass. For a folder with it:
     the file is read and its mix checked for fit (chunking.read_method), and every reader's first prompt
     of every case is built and put to the size rule for every model of the run (chunking.check_sizes).
     All before any paid call; --dry-run covers it because preflight ends here.
     """
     method = chunking.read_method(batch)
     if method is None or isinstance(method, str):
-        return method, None, "", None
-    hints = (batch / "chunking_hints.txt").read_text(encoding="utf-8") if (batch / "chunking_hints.txt").exists() else ""
+        return method, None, None, None
+    texts = chunking.read_texts(batch)
     cases = {c: (batch / "bundles" / f"{c}.md").read_text(encoding="utf-8") for c in read_cases(batch)}
     windows = {m: MODELS[m]["context"] for m in (SWEEP_MODELS if model == SWEEP else [model])}
-    err, numbers = chunking.check_sizes(method, cases, windows, max_tokens,
-                                        (batch / "audit_agreement.txt").read_text(encoding="utf-8"), hints,
-                                        (batch / "output_instructions.txt").read_text(encoding="utf-8"))
-    return err, method, hints, numbers
+    err, numbers = chunking.check_sizes(method, cases, windows, max_tokens, texts)
+    return err, method, texts, numbers
 
 
 def read_cases(batch):
@@ -354,7 +353,7 @@ RESULTS_LOCK = threading.Lock()   # a sweep's lanes append to one results.jsonl
 
 
 def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions,
-               schema_text, cases, repeats, reasoning, max_tokens, temperature, provider, method, hints):
+               schema_text, cases, repeats, reasoning, max_tokens, temperature, provider, method, texts):
     """Audit every case on one model, one at a time, `repeats` times over. Returns (run folder names, number completed).
 
     For a chunked test (`method` is the mix) the case's line also gets `coverage` and `chat`, its trace file is
@@ -369,7 +368,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
         (run / "audit").mkdir(parents=True)
         runs.append(run.name)
         plan_text = fill_plan(template, f"Benchmark {folder.name}: {case_id} on {model}" + (f", repeat {repeat}" if repeats > 1 else ""),
-                              model, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider, method, hints)
+                              model, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider, method, texts)
         if method and chunking.guard(plan_text):   # cannot happen while the code is right; see chunking.guard
             sys.exit(chunking.guard(plan_text))
         (run / "audit" / "plan.yaml").write_text(plan_text, encoding="utf-8")
@@ -447,7 +446,7 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
                 + (f", temperature {temperature}" if temperature is not None else "")
                 + (f", provider {provider}" if provider else ", provider not pinned")
                 + (f", {repeats} repeats" if repeats > 1 else ""))
-    _, method, hints, numbers = chunking_of(batch, model, max_tokens)   # None, "" and None for a test that runs in one pass
+    _, method, texts, numbers = chunking_of(batch, model, max_tokens)   # all None for a test that runs in one pass
     chunked = ""
     if method:   # the mix and the estimates, in the dry-run line and in the first line of a real run
         chunked = (f"; CHUNKED: {chunking.describe(method)}; {numbers['pieces_min']} to {numbers['pieces_max']} pieces a case; "
@@ -457,14 +456,14 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
     if dry_run:   # everything a real run checks before its first paid call, plus the plans; nothing is sent to the box
         for m in models:
             fill_plan(template, "dry run", m, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider,
-                      method, hints)
+                      method, texts)
         shutil.rmtree(batch)
         print(f"dry run, checks passed: {folder.name} would run {len(cases) * repeats * len(models)} audits "
               f"({len(cases)} cases on {', '.join(models)}; {settings}{chunked}), then grade with: {grader_cmd}", flush=True)
         return 0
     print(f"{folder.name}: {len(cases)} cases on {', '.join(models)}; {settings}{chunked}; batch {batch.relative_to(HERE)}", flush=True)
     inputs = (stamp, folder, batch, results_path, commit, grader_cmd, template, agreement, instructions, schema_text, cases,
-              repeats, reasoning, max_tokens, temperature, provider, method, hints)
+              repeats, reasoning, max_tokens, temperature, provider, method, texts)
     with ThreadPoolExecutor(len(models)) as pool:
         lanes = dict(zip(models, pool.map(lambda m: audit_lane(m, *inputs), models)))
     runs = [r for m in models for r in lanes[m][0]]
@@ -595,8 +594,11 @@ recombined into one answer. A folder without the file runs in one pass. The file
 `name = value` per line, for example:
     split     = consecutive
     piece     = 100000
-    read      = findings
+    read      = own task
     recombine = final reader
+With `read = own task` you say what the readers are to do, in your own words, in a file
+reader_task.txt in the folder. That is the usual way when you know what the readers should
+look for; `read = findings` is the harness's own wording for when you do not.
 The options so far (more are being built):
 {chunking}
 The mix is never a flag. The same test chunked another way is a second small folder that
