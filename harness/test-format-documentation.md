@@ -120,6 +120,7 @@ recombine = final reader
 - Give every case of the test this way. Only the files directly in the case's folder count; each must be text and must not be empty. A file whose name starts with a dot is ignored.
 - The harness never cuts your files. If a file is too large for the model, the test is refused before any paid call, and the message names the case, the file and the model. Use smaller files, a model with a larger context, or a smaller `--max-tokens`.
 - `bundles`, or the folder of one case, can be shared by pointer like any other part.
+- If every reader needs the same material, such as a policy or a list of people, name one file with a line `shared = 00-policies.md`. That file must be in every case's folder. It is then not a piece: every reader of the case is given it beside its own piece.
 
 ### A group chat between the readers
 

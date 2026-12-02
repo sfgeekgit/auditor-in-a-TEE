@@ -330,7 +330,7 @@ def case_data(batch, case, method):
     """(a problem or None, the text uploaded as the lab's data for this case). The one bundle file, or with
     `split = files` the JSON list made from the files of the case's folder (chunking.upload_of)."""
     if method and method["split"] == "files":
-        err, files = chunking.case_files(batch / "bundles" / case)
+        err, files = chunking.case_files(batch / "bundles" / case, method.get("shared", ""))
         return err, None if err else chunking.upload_of(files)
     return None, (batch / "bundles" / f"{case}.md").read_text(encoding="utf-8")
 

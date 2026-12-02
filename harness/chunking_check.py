@@ -990,6 +990,38 @@ check("the warning's estimate for passages and summary is the share keep of each
       and bi.chunking_of(folder("summary-small", PASSAGES.replace("passages", "summary") + "keep = 0.05\n", cases={"case_a": paragraphs(60)}), "tiny-20k", BUDGET)[3]["warning"] is None)
 
 # ======================================================================================
+# A file that every reader is given (spec 5.1, 6.2: shared, with split = files)
+# ======================================================================================
+SHARED = FILES + "shared = 00-policy.md\n"
+POLICY = "POLICY: every change needs an approved change request. " + TRICKY + "\n"
+with_policy = {"00-policy.md": POLICY, "01-a.md": "the first piece\n", "02-b.md": "the second piece\n"}
+f = folder("shared", SHARED, cases={"case_a": with_policy})
+err, shared_method, texts, numbers = bi.chunking_of(f, "small-40k", BUDGET)
+model = Model()
+shared_plan = plan_for(f)
+reply = box(shared_plan, bi.case_data(f, "case_a", shared_method)[1], model)
+check("shared: the named file is not a piece: two pieces, two readers, each told there are two",
+      err is None and numbers["pieces_max"] == 2 and len(model.prompts("reader")) == 2 and "piece 1 of\n2 (file 01-a.md)" in model.prompts("reader", 1)[0]
+      and [r["where"] for r in json.loads(step_output(reply, "Readers", shared_plan))["reports"]] == ["file 01-a.md", "file 02-b.md"])
+check("...and it is in every reader's prompt, word for word, under a heading that says every reader has it, before the piece",
+      all("\nMATERIAL THAT EVERY READER IS GIVEN (file 00-policy.md)\n\n" + POLICY + "\nYOUR PIECE OF THE RECORDS\n" in p for p in model.prompts("reader"))
+      and "POLICY:" not in model.prompts("final")[0] and reply["status"] == "completed")
+check("...the trace names it apart from the pieces", "given to every reader beside its piece: file 00-policy.md" in intake_reads(reply, shared_method, "shared")[2])
+check("a case without the shared file is a mistake", says(SHARED, cases={"case_a": with_policy, "case_b": {"01-a.md": "x\n"}})
+      == "case_b: bundles/case_b/ has no file 00-policy.md, which chunking.txt names as the file every reader is given (shared)")
+check("a case that holds only the shared file is a mistake", (says(SHARED, cases={"case_a": {"00-policy.md": POLICY}}) or "").startswith(
+      "case_a: bundles/case_a/ holds only the shared file"))
+heavy = {**with_policy, "00-policy.md": "a long policy line\n" * 1100}
+check("the size rule counts the shared file: pieces that pass alone are refused when the shared file pushes a prompt over",
+      "does not fit tiny-20k" in (says(SHARED, model="tiny-20k", cases={"case_a": heavy}) or "")
+      and says(FILES, model="tiny-20k", cases={"case_a": {k: v for k, v in with_policy.items() if k != "00-policy.md"}}) is None)
+check("shared belongs to split = files", says(MIX + "shared = policy.md\n") == "chunking.txt line 5: shared belongs to split = files, not to split = consecutive")
+fc = folder("shared-chat", SHARED.replace("final reader", "discussion"), cases={"case_a": with_policy})
+model = Model(lambda kind, n, prompt: ANSWER if kind == "final" else ("A report." if kind == "reader" else "NOTHING"))
+box(plan_for(fc), bi.case_data(fc, "case_a", shared_method)[1], model)
+check("in a group chat every turn has the shared file too", len(model.prompts("turn")) == 2 and all("MATERIAL THAT EVERY READER IS GIVEN (file 00-policy.md)" in p for p in model.prompts("turn")))
+
+# ======================================================================================
 # The plan (spec 9.1, 12.5)
 # ======================================================================================
 fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))

@@ -87,10 +87,12 @@ STEPS = ["split", "read", "recombine"]
 # A setting given for a mix that does not use it is an error, not ignored, so that nobody believes it
 # is in effect.
 # A setting is a whole number with `low` and `high`, or one of `choices`, or a `share` (a number above 0
-# and below 1). `default` None means required.
+# and below 1), or a `text`. `default` None means required; a text that is not given is "".
 SETTINGS = {
     "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
               "says": "the largest size of a piece, in characters; required, no default"},
+    "shared": {"of": [("split", "files")], "default": "", "text": True,
+               "says": "the name of one file, present in every case's folder, that every reader is given beside its own piece; default none"},
     "keep": {"of": [("read", "passages"), ("read", "summary")], "default": 0.1, "share": True,
              "says": "the share of its piece that a reader hands forward, above 0 and below 1; default 0.1 (a request, not enforced)"},
     "rounds": {"of": [("recombine", "discussion")], "default": 10, "low": 1, "high": 50,
@@ -209,6 +211,9 @@ def read_method(folder):
             if values[name] not in s["choices"]:
                 return f"chunking.txt line {at[name]}: {name} = {values[name]} must be {' or '.join(s['choices'])}"
             continue
+        if "text" in s:
+            method[name] = values[name]
+            continue
         if "share" in s:
             try:
                 method[name] = float(values[name])
@@ -251,11 +256,12 @@ def read_method(folder):
     return method
 
 
-def case_files(folder):
+def case_files(folder, shared=""):
     """A case handed over as files (split = files): (one line naming a problem, or None; the files as
     [(name, text)] in the order of their names). Only the files directly in the case's folder count; a
     file whose name starts with a dot is ignored. Read the way the CLI reads an upload, so the sizes
-    checked here are the sizes the box will see."""
+    checked here are the sizes the box will see. `shared` is the name of the file every reader is given,
+    if the folder names one: every case must hold it, beside at least one file that is a piece."""
     folder, files = Path(folder), []
     for path in sorted(folder.iterdir(), key=lambda p: p.name):
         if path.name.startswith("."):
@@ -272,6 +278,10 @@ def case_files(folder):
         files.append((path.name, text))
     if not files:
         return f"bundles/{folder.name}/ holds no file", None
+    if shared and shared not in [name for name, text in files]:
+        return f"bundles/{folder.name}/ has no file {shared}, which chunking.txt names as the file every reader is given (shared)", None
+    if shared and len(files) == 1:
+        return f"bundles/{folder.name}/ holds only the shared file {shared}, and so no piece", None
     return None, files
 
 
@@ -294,7 +304,7 @@ def settings(method, model_window, max_tokens, texts):
     wording = lambda name: (CHUNK / "wording" / f"{name}.txt").read_text(encoding="utf-8")
     task = {"own task": "read_own"}.get(method["read"], "read_" + method["read"])
     return {"split": method["split"], "read": method["read"], "recombine": method["recombine"],
-            "piece": method.get("piece"), "overlap": 0, "boundary": None,
+            "piece": method.get("piece"), "overlap": 0, "boundary": None, "shared": method.get("shared", ""),
             "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS, "retries": method.get("retries", 0),
             "keep": method.get("keep", 0.1),
             "agreement_shown": method.get("agreement", "shown") == "shown",
@@ -341,7 +351,7 @@ def check_sizes(method, cases, windows, max_tokens, texts):
     S = settings(method, windows[smallest], max_tokens, texts)
     counts, size = {}, 0
     for case, data in cases.items():
-        pieces = split_data(S, data)
+        pieces, shared = common["pieces_and_shared"](json.dumps(split_data(S, data)))
         counts[case] = len(pieces)
         # On paper: what the final reader would hold if every reader wrote as much as the wording asks.
         # For passages and summary that is the share `keep` of the piece; for the others a fixed number.
@@ -350,7 +360,7 @@ def check_sizes(method, cases, windows, max_tokens, texts):
                       "report": "x" * (int(len(p["text"]) * method["keep"]) if "keep" in method else REPORT_CHARS)} for p in pieces]
             size = max(size, len(common["final_prompt"](S, paper).encode("utf-8", "replace")))
         for piece in pieces:
-            prompt = common["reader_prompt"](S, piece, len(pieces))
+            prompt = common["reader_prompt"](S, piece, len(pieces), shared)
             if not common["fits"](S, prompt):
                 size = len(prompt.encode("utf-8", "replace"))
                 advice = ("A file is never cut: hand the case over in smaller files, or use a smaller --max-tokens or a model "
@@ -374,7 +384,8 @@ def check_sizes(method, cases, windows, max_tokens, texts):
 def describe(method):
     """The mix in one line, for the intake's messages."""
     return (f"split {method['split']}, read {method['read']}, recombine {method['recombine']}"
-            + "".join(f", {name} {method[name]}" for name in needs(method) if SETTINGS[name]["of"] or method[name] != SETTINGS[name]["default"])
+            + "".join(f", {name} {method[name]}" for name in needs(method)
+                      if method[name] != "" and (SETTINGS[name]["of"] or method[name] != SETTINGS[name]["default"]))
             + "".join(f", combine {field} = {rule}{'' if value is None else ' ' + str(value)}"
                       for field, (rule, value) in (method.get("combine") or {}).items()))
 
@@ -498,10 +509,12 @@ def write_trace(path, case, model, method, trace, released, error):
     out.append("ended: " + ("an answer was released" if error is None else error))
     out += ["", "=" * 78, "THE PIECES (their text is in the run's audit/results.json, in the output of the Split step)", ""]
     try:
-        sizes = {p["n"]: len(p["text"]) for p in json.loads(outputs[1])}
+        split = json.loads(outputs[1])
     except Exception:
-        sizes = {}
+        split = []
+    sizes = {p["n"]: len(p["text"]) for p in split}
     out += [f"  piece {r['n']}: {r['where']}, {sizes.get(r['n'], '?')} characters" for r in reports]
+    out += [f"  given to every reader beside its piece: {p['where']}, {len(p['text'])} characters" for p in split if p["n"] == 0]
     out += ["", "=" * 78, "WHAT EACH READER HANDED FORWARD", ""]
     for r in reports:
         out += [f"--- piece {r['n']} ({r['where']}): {r['status']}{tried(r)} ---",

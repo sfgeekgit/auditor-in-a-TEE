@@ -58,19 +58,28 @@ def hints_block(S):
     return "\n%s\n\n%s\n" % (HINTS_HEADING, S["hints"].strip("\n")) if S["hints"].strip() else ""
 
 
-def reader_start(S, piece, count):
+def pieces_and_shared(split_output):
+    """The Split step's output as (the pieces, the shared material or None). The shared material is the
+    entry with the number 0: with split = files and `shared`, the one file every reader is given."""
+    entries = json.loads(split_output)
+    return [e for e in entries if e["n"] > 0], next((e for e in entries if e["n"] == 0), None)
+
+
+def reader_start(S, piece, count, shared=None):
     """The start of every prompt a reader gets, up to the end of its piece. The same text in each of its calls.
     With `agreement = hidden` (only possible when the author wrote the readers' task) the readers are not
     shown the agreement; the final reader always is."""
     return fill(S["wording"]["reader_start"], {
         "AGREEMENT": S["agreement"].rstrip("\n") if S["agreement_shown"] else "", "COUNT": str(count), "NUMBER": str(piece["n"]),
-        "WHERE": piece["where"], "MARKS": "", "HINTS": hints_block(S), "SHARED": "", "PIECE": piece["text"]}).lstrip("\n")
+        "WHERE": piece["where"], "MARKS": "", "HINTS": hints_block(S), "PIECE": piece["text"],
+        "SHARED": "\nMATERIAL THAT EVERY READER IS GIVEN (%s)\n\n%s\n" % (shared["where"], shared["text"].strip("\n")) if shared else "",
+        }).lstrip("\n")
 
 
-def reader_prompt(S, piece, count):
+def reader_prompt(S, piece, count, shared=None):
     """A reader's first prompt: the start, then the task of this way of reading. With `read = own task`
     the task is the author's own text (reader_task.txt), word for word, under a heading that says so."""
-    return reader_start(S, piece, count) + fill(S["wording"]["task"], {
+    return reader_start(S, piece, count, shared) + fill(S["wording"]["task"], {
         "TASK": S["task"], "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n"),
         "KEEP_PERCENT": "%g" % (S["keep"] * 100)})
 
@@ -176,10 +185,10 @@ def discussion_text(rounds):
     return "\n\n".join(parts)
 
 
-def turn_prompt(S, piece, count, reports, rounds):
+def turn_prompt(S, piece, count, reports, rounds, shared=None):
     """A reader's turn in the discussion: the same start as its first prompt (so its piece again), then
     all the reports, everything said so far, and what a turn is for."""
-    return reader_start(S, piece, count) + fill(S["wording"]["discuss"], {
+    return reader_start(S, piece, count, shared) + fill(S["wording"]["discuss"], {
         "REPORTS": reports_text(S, reports), "NUMBER": str(piece["n"]),
         "DISCUSSION": discussion_text(rounds) or "(Nothing has been said yet. This is the first round.)"})
 

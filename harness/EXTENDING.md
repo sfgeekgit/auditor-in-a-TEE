@@ -753,8 +753,8 @@ task for the readers, in `reader_task.txt`, with the setting `agreement = shown 
 `read = answer`, `read = passages` and `read = summary` (both with the setting `keep`);
 `recombine = final reader`, `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
-by fixed rules, the `combine <field>` lines); the setting `piece`; and `retries`, which belongs to
-every mix. The fit check refuses
+by fixed rules, the `combine <field>` lines); the settings `piece` and `shared` (a file every reader is given, with `files`); and `retries`,
+which belongs to every mix. The fit check refuses
 `rule` after any way to read but `answer`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
 
@@ -860,6 +860,12 @@ box takes one text from each party, so the intake joins the files into one uploa
 names and texts, written to the run folder as `audit/data.json` and given to `run_audit.sh` as the
 lab's data; the run record names the case's folder as what was audited, and the plan's
 description of the lab's data says what the upload is. `split.py` reads the list back exactly.
+With `shared = <file name>` one file of each case is not a piece: every reader of the case is
+given it beside its own piece, under a heading that says every reader has it (for material every
+reader needs, such as a policy or a list of people). It travels in the same upload; `split.py`
+hands it on as an entry with the number 0, and `pieces_and_shared` in `common.py` takes it apart
+again. Every case must hold the file, and the size rule counts it in every reader's prompt. A
+shared file for a test whose cases are single files is not built; reopen when such a test needs it.
 Rejected: a marker line between pieces inside the one data file (awkward for the author, and a
 marker can turn up in the data), and cutting a file that is too large (the author asked for
 exactly these pieces; changing them quietly would test something the author did not write, so

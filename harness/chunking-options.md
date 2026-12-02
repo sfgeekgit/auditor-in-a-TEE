@@ -125,7 +125,11 @@ the largest case make, and the largest number of model calls the run will make.
   the model of the run, the folder is refused before any paid call, and the message names the
   case, the file and the model. The same files may suit a model with a larger window, or a smaller
   `--max-tokens`.
-- **Settings.** None. `piece` is not used, and a line for it is a mistake.
+- **Settings.** `shared`: the name of one file, present in every case's folder, that every reader
+  is given beside its own piece. Default: none. The named file is not a piece. Every reader of the
+  case gets it under a heading that says every reader has it, before its own piece. It is for
+  material that every reader needs, such as a policy or a list of people. The size rule counts it
+  in every reader's prompt. `piece` is not used with `files`, and a line for it is a mistake.
 - **How it reaches the box.** The box takes one text from each party, so for the upload the intake
   joins the files of a case into one text, a JSON list that holds each file's name and text
   (`audit/data.json` in the run folder). The `Split` step reads that list back exactly.

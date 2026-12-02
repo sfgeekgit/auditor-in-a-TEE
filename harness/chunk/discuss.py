@@ -33,7 +33,8 @@
 
 try:
     S = json.loads(SETTINGS_TEXT)
-    pieces = {piece["n"]: piece for piece in json.loads(step_1_output)}
+    pieces, shared = pieces_and_shared(step_1_output)
+    pieces = {piece["n"]: piece for piece in pieces}
     reports = json.loads(step_2_output)["reports"]       # not JSON when a step before failed: no call
     state = {r["n"]: "ask" for r in reports if r["status"] == "read"}    # per reader: ask, quiet or out
     rounds, ended = [], None
@@ -50,7 +51,7 @@ try:
             ended = "full"
         else:
             turns = []
-            prompts = [turn_prompt(S, pieces[n], len(reports), reports, rounds) for n in asking]
+            prompts = [turn_prompt(S, pieces[n], len(reports), reports, rounds, shared) for n in asking]
             for n, (reply, status, tries) in zip(asking, call_all(S, ask, prompts)):
                 again = {"tries": tries} if tries > 1 else {}       # how many times the call was made, when more than once
                 if status == "ok" and re.sub(r"[^A-Za-z]", "", reply).upper() == "NOTHING":
