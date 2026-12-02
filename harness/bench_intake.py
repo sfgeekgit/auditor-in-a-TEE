@@ -389,6 +389,8 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
     For a chunked test (`method` is the mix) the case's line also gets `coverage` and `chat`, its trace file is
     written into the batch's traces/ folder, and a partial case (an answer, but some piece not read) is followed
     by the same pause as a failed one: when the provider is refusing calls, the next case would lose its readers too.
+    The printed line says what happened in the case, for example
+    `gemma4-31b case_07: completed, partial (2 of 30 pieces not read: 1 failed, 1 out of budget); chat 4 rounds, 23 messages, went quiet`.
     """
     runs, completed = [], 0
     for repeat, case_id in [(r, c) for r in range(repeats) for c in cases]:   # all cases once, then all again
@@ -530,7 +532,7 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
         print(f"{m}: {completed[m]}/{len(cases) * repeats} completed{partial}", flush=True)
     if method:
         print(chunking.totals_words(totals), flush=True)
-        print(f"traces (what every reader handed forward, one file per case): {batch / 'traces'}", flush=True)
+        print(f"traces (what every reader handed forward and said, one file per case): {batch / 'traces'}", flush=True)
     print(f"report: {batch / 'grade.md'}", flush=True)
     clean = sum(completed.values()) == len(cases) * repeats * len(models) and not totals.get("partial")
     return 0 if clean and grader.returncode == 0 else 1
@@ -639,8 +641,8 @@ The mix is never a flag. The same test chunked another way is a second small fol
 points to the first (pointers.txt) and has its own chunking.txt. --dry-run prints the number
 of pieces and of model calls. The flags above apply to every model call of a chunked audit
 (--max-tokens is the budget of each call). Afterwards the batch folder holds traces/, one
-readable file per case with what every reader handed forward, and results.jsonl says for each
-case how many pieces were read. Optional chunking_hints.txt: advice in plain English that
+readable file per case with what every reader handed forward and the whole group chat, and
+results.jsonl says for each case how many pieces were read and how its chat went. Optional chunking_hints.txt: advice in plain English that
 every reader and the final reader are given. Guide: harness/chunking-options.md.
 Output: bench/<stamp>-<folder>-<model or sweep>/grade.md (one section per model).
 One sweep at a time: the models share one OpenRouter budget.

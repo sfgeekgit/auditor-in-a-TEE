@@ -680,8 +680,8 @@ this section is right.
 
 **This build is the transparent mode. Production must not work this way.** Everything a chunked
 audit produces between the lab's data and the released answer is called its trace: the pieces,
-every reader's report, the final reader's reply before the filter, which calls did not happen and
-why. On this replica the trace leaves the box, because the box returns every step's raw output to
+every reader's report, every turn of a group chat, the final reader's reply before the filter,
+which calls did not happen and why. On this replica the trace leaves the box, because the box returns every step's raw output to
 anyone who asks (`ARCHITECTURE.md`, "Known information leaks"), and the harness uses that: it
 writes one readable trace file per case, records how many pieces were read, and reports the fixed
 reason with which plan code ended a case. That is deliberate (Nick, 2026-12-01: this prototype is
@@ -701,14 +701,16 @@ one-pass test. The query step, which stands between two marking comment lines in
 replaced by Python steps that `chunking.py` writes:
 
 ```
-data -> Split -> pieces -> Readers -> reports -> Final Reader -> Egress Filter -> released answer
+data -> Split -> pieces -> Readers -> reports -> (Discussion) -> Final Reader -> Egress Filter -> released answer
 ```
 
 - `Split` (Python, no model): cuts `data1` by the rule the folder chose. Code: `chunk/split.py`.
 - `Readers` (Python, lists `ask`, names the model): one model call per piece, four at a time.
   Code: `chunk/read.py`.
+- `Discussion` (Python, lists `ask`, names the model): only with `recombine = discussion`, the
+  group chat. Code: `chunk/discuss.py`.
 - `Final Reader` (Python, lists `ask`, names the model): builds the final reader's prompt from the
-  reports, checks that it fits, makes the one call. Its output is the reply, which the egress
+  reports (and the discussion), checks that it fits, makes the one call. Its output is the reply, which the egress
   filter then checks as it checks a one-pass reply. Code: `chunk/final.py`.
 
 Each step's code is one settings line (`SETTINGS_TEXT`, a JSON text: the mix, the numbers of the
@@ -748,7 +750,8 @@ is refused before any paid call, naming the line. The check does not judge wheth
 Built so far: `split = consecutive` and `split = files` (a case handed over already in pieces);
 `read = findings`, `read = own task` (the author's own
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
-`read = answer`; `recombine = final reader` and `recombine = rule` (the pieces' answers combined
+`read = answer`; `recombine = final reader`, `recombine = discussion` (the group chat, with the
+setting `rounds`) and `recombine = rule` (the pieces' answers combined
 by fixed rules, the `combine <field>` lines); and the setting `piece`. The fit check refuses
 `rule` after any way to read but `answer`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
@@ -787,9 +790,10 @@ one chunked batch loads the shared key about as much as four ordinary batches, a
 keeps up to four calls open on each of seven models, and whether the credit reserve holds for
 that is not known (watch the first chunked sweep, lower the constant if calls are refused; "one
 sweep at a time" stands). `FRAME_TOKENS = 200`, the size rule's allowance for what a provider
-adds around a message. `REPORT_CHARS = 3000`, what the wording asks a reader to write, used only
-for the estimate before a run; if a wording file changes the number of words it asks for, change
-the constant with it.
+adds around a message. `REPORT_CHARS = 3000` and `MESSAGE_CHARS = 1000`, what the wording asks a
+reader to write in a report and in a chat message, used only for the estimate before a run and
+for deciding when a chat is full; if a wording file changes the number of words it asks for,
+change the constant with it.
 
 **A failed reader does not fail the case** (Nick, 2026-12-01; with thirty readers and a reader
 failing one time in twenty, four cases in five would otherwise fail). A reader has failed when
@@ -819,12 +823,12 @@ in a chunked audit that could be a model's reply). So no word that a model wrote
 from the data, reaches the result of a case.
 
 **The records.** A chunked case's line in `results.jsonl` gets `coverage` (`{"pieces": 30,
-"not_read": {"7": "out of budget"}}`) and `chat` (`null` until the group chat is built); a
-one-pass case gets neither, so its lines are what they were. When the box's reply does not hold
+"not_read": {"7": "out of budget"}}`) and `chat` (`{"rounds": 4, "messages": 23, "ended":
+"quiet"}`, or `null` for a mix without a discussion); a one-pass case gets neither, so its lines are what they were. When the box's reply does not hold
 the readers' output, both are `null`, the coverage is unknown, and the answer stays: an answer is
 never discarded because the coverage is unknown. `batch.json` gets the mix (`chunking`, `null`
 for a one-pass test) and the totals (`partial`, `partial_by_model`, `coverage_unknown`,
-`readers`); a number that is not known is `null`, never zero. Each run's `config.json` has the
+`readers`, `chats`); a number that is not known is `null`, never zero. Each run's `config.json` has the
 mix too, and `audit/plan.yaml` is the signed plan with all code and wording. The batch folder
 gets `traces/`, one plain text file per case (`<model>-<case>.txt`, with `-r<n>` for repeats):
 what a researcher opens to see what happened in a case. How to read a grade over a batch with
@@ -858,6 +862,36 @@ marker can turn up in the data), and cutting a file that is too large (the autho
 exactly these pieces; changing them quietly would test something the author did not write, so
 the folder is refused, naming the case, the file and the model).
 
+**The group chat** (`recombine = discussion`; required for the first release, Nick 2026-12-01).
+Nick's meaning of the word: reader B can hear a new finding from reader A, look at its own piece
+again, and answer a question nobody knew to ask beforehand. How it is done (`chunk/discuss.py`,
+whose header holds the rules in full): rounds; in a round every reader whose first reading
+succeeded is called again with its own piece, all the reports and everything said so far; the
+readers of a round run side by side and see each other's messages in the next round; a reader
+with nothing to add replies `NOTHING`. A reader keeps nothing between calls, so its prompt is
+rebuilt each time from the same start (`reader_start` in `common.py`: the beginning of a reader's
+prompt, up to the end of its piece, is identical in every call it gets, which a caching provider
+can use; nothing depends on it). The chat ends when it goes quiet (every reader still taking part
+has replied `NOTHING` to the chat as it stands), at its limit (`rounds`, default 10, up to 50; it
+was 2 in the first drafts, and Nick wants a chat to run until it ends by itself, so the limit is
+a safety net), or when it is full (the final reader has less room left than one more round is
+asked to take: the readers taking part times `MESSAGE_CHARS`). Full is an estimate, so the final
+reader's prompt is still put to the size rule, and a case can end `too large for the final
+reader` with the whole chat in its trace. A missed turn (failed, out of budget, too large) is
+recorded as such and shown to the final reader as "could not take its turn"; it is never taken
+for `NOTHING`. A reader is not asked again while nothing has changed for it, which is what lets a
+chat go quiet without paying for rounds of `NOTHING`. The records say for every chat how many
+rounds it ran, how many messages it had and how it ended (`chat` in the case's line, `chats` in
+`batch.json`, the intake's closing line): those numbers are there so that the default of 10 can
+be tuned. What the parties sign: the discussion's code and its settings, so who takes part (the
+readers whose first reading succeeded), what each may consult (its own piece, the reports, the
+discussion), and when it stops. Deliberately not there: sending a question only to the readers it
+concerns (every reader hears everything, the simple meaning of a group chat, at the cost of a
+full round each time); a second chance in the chat for a reader whose first reading failed (the
+final reader would be told that nothing is known about a piece and then be shown evidence from
+it); a chat that always runs every round. That last one is a production matter: a chat that may
+end early shows, by how long the stage takes, something about what was said.
+
 **Answers combined by rule** (`read = answer` with `recombine = rule`; Nick, 2026-12-01: all must
 pass, any one fails, voting, adding up). Each reader answers the whole audit for its own piece in
 the audit's own format (only these readers are shown the output instructions), and the step
@@ -877,7 +911,7 @@ rules that look inside a list, counting a thing once when it turns up in several
 weighing of pieces.
 
 **The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `read_own.txt`,
-`read_answer.txt`, `final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
+`read_answer.txt`, `discuss.txt`, `final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
 change of wording can change results, so note each change here with its date. 2026-12-02: first
 wording, as drafted in section 19 of the spec.
 

@@ -45,6 +45,7 @@ FRAME_TOKENS = 200
 # before a run (and, from the group chat on, for deciding when a chat is full). If a wording file
 # changes the number of words it asks for, change the matching number here.
 REPORT_CHARS = 3000        # about 400 words (read_findings.txt); for `own task` the same number is a plain guess
+MESSAGE_CHARS = 1000       # about 150 words (discuss.txt): one message in a group chat. Decides when a chat is "full".
 
 # The options. Each says what it needs from the step before it and what it gives to the step after
 # it, in four words: "pieces" (one text per piece), "in order" (the pieces follow the order of the
@@ -70,6 +71,8 @@ OPTIONS = {
     "recombine": {
         "final reader": {"needs": ["words"], "gives": [],
                          "says": "one final reader answers the audit from what the readers handed forward"},
+        "discussion": {"needs": ["words"], "gives": [],
+                       "says": "group chat: the readers talk in rounds, each with its own piece again, then a final reader answers"},
         "rule": {"needs": ["answers"], "gives": [],
                  "says": "no model: the pieces' answers are combined field by field, by `combine <field> = <rule>` lines"},
     },
@@ -82,6 +85,8 @@ STEPS = ["split", "read", "recombine"]
 SETTINGS = {
     "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
               "says": "the largest size of a piece, in characters; required, no default"},
+    "rounds": {"of": [("recombine", "discussion")], "default": 10, "low": 1, "high": 50,
+               "says": "the largest number of rounds of a group chat, 1 to 50; default 10 (a chat may end before it)"},
     "agreement": {"of": [("read", "own task")], "default": "shown", "choices": ["shown", "hidden"],
                   "says": "shown or hidden: whether the readers are shown the audit agreement (the final reader always is); default shown"},
 }
@@ -272,13 +277,15 @@ def settings(method, model_window, max_tokens, texts):
     task = {"own task": "read_own"}.get(method["read"], "read_" + method["read"])
     return {"split": method["split"], "read": method["read"], "recombine": method["recombine"],
             "piece": method.get("piece"), "overlap": 0, "boundary": None,
+            "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS,
             "agreement_shown": method.get("agreement", "shown") == "shown",
             "window": model_window, "max_tokens": max_tokens, "frame_tokens": FRAME_TOKENS, "at_once": READERS_AT_ONCE,
             "agreement": texts["agreement"], "hints": texts["hints"], "output_instructions": texts["output_instructions"],
             "task": texts["task"],
             # Only with recombine = rule: the rules, and the test's schema, which says what a usable answer is.
             "combine": method.get("combine"), "schema": json.loads(texts["schema"]) if method["recombine"] == "rule" else None,
-            "wording": {"reader_start": wording("reader_start"), "task": wording(task), "final": wording("final")}}
+            "wording": {"reader_start": wording("reader_start"), "task": wording(task), "final": wording("final"),
+                        "discuss": wording("discuss") if method["recombine"] == "discussion" else None}}
 
 
 def step_code(program, S):
@@ -300,9 +307,9 @@ def split_data(S, data):
 
 
 def calls_per_case(method, pieces):
-    """The largest number of model calls one audit of a case makes: the scope check, one per piece, and
-    the final reader (none with recombine = rule)."""
-    return 1 + pieces + (method["recombine"] != "rule")
+    """The largest number of model calls one audit of a case makes: the scope check, one per piece, with a
+    group chat one more per piece for every round, and the final reader (none with recombine = rule)."""
+    return 1 + pieces + pieces * method.get("rounds", 0) + (method["recombine"] != "rule")
 
 
 def check_sizes(method, cases, windows, max_tokens, texts):
@@ -354,7 +361,8 @@ def how_read(method):
     if method["recombine"] == "rule":
         return ("It then cuts the export into pieces, has a separate reader answer the audit for each piece, with the "
                 "agreement and the reply instructions, and combines those answers field by field by a fixed rule, with no model")
-    return ("It then cuts the export into pieces, gives each piece to a separate reader, and has a final "
+    talk = ", lets the readers discuss what they found in rounds," if method["recombine"] == "discussion" else ","
+    return (f"It then cuts the export into pieces, gives each piece to a separate reader{talk} and has a final "
             "reader answer from what the readers hand forward, with the agreement and the reply instructions")
 
 
@@ -372,6 +380,9 @@ def audit_steps(method, model, reasoning, max_tokens, temperature, provider, win
         ("Final Reader", "final.py", asking, "One model call that sees what the readers handed forward, never the export, "
                                              "and answers in the agreed JSON format. Output is held inside the TEE until the egress filter passes."),
     ]
+    if method["recombine"] == "discussion":   # the group chat, before the final reader
+        steps.insert(2, ("Discussion", "discuss.py", asking, "The readers talk in rounds: each is called again with its own piece, all the "
+                         "reports and what has been said, until the chat goes quiet, reaches its limit of rounds or is full."))
     if method["recombine"] == "rule":   # no final reader: code combines the readers' answers
         steps[-1] = ("Combine", "combine.py", "", "Makes one answer out of the readers' answers, field by field, by the signed rules. "
                                                   "No model call. Output is held inside the TEE until the egress filter passes.")
@@ -405,9 +416,17 @@ def read_trace(results, method):
         outputs = {r["step"]: r["result"] for r in results["stage_results"]["query"]}
         reports = json.loads(outputs[2])["reports"]
         coverage = {"pieces": len(reports), "not_read": {str(r["n"]): r["status"] for r in reports if r["status"] != "read"}}
-        return {"coverage": coverage, "chat": None, "outputs": outputs, "reports": reports}
     except Exception:
         return None
+    chat = discussion = None
+    if method["recombine"] == "discussion":
+        try:
+            discussion = json.loads(outputs[3])
+            chat = {"rounds": len(discussion["rounds"]), "ended": discussion["ended"],
+                    "messages": sum(turn["status"] == "said" for turns in discussion["rounds"] for turn in turns)}
+        except Exception:
+            chat = discussion = None
+    return {"coverage": coverage, "chat": chat, "outputs": outputs, "reports": reports, "discussion": discussion}
 
 
 def fixed_reason(results):
@@ -418,6 +437,16 @@ def fixed_reason(results):
     except Exception:
         return None
     return next((o for o in outputs if o in FIXED_STRINGS), None)
+
+
+ENDED = {"quiet": "went quiet", "limit": "reached the limit", "full": "was full"}
+
+
+def chat_words(chat):
+    """How the group chat of a case went, for the line the intake prints ("" for a mix without one)."""
+    if not chat:
+        return ""
+    return f"; chat {chat['rounds']} rounds, {chat['messages']} messages, {ENDED[chat['ended']]}"
 
 
 def coverage_words(coverage, error=None):
@@ -439,7 +468,7 @@ def write_trace(path, case, model, method, trace, released, error):
     reports, outputs = trace["reports"], trace["outputs"]
     out = [f"TRACE of a chunked audit (transparent mode: synthetic data only; production must not write this file)",
            f"case: {case}", f"model: {model}", f"mix: {describe(method)}",
-           f"reading: {coverage_words(trace['coverage'], error)}"]
+           f"reading: {coverage_words(trace['coverage'], error)}{chat_words(trace['chat'])}"]
     out += [f"  piece {r['n']} not read: {r['status']}" for r in reports if r["status"] != "read"]
     by_rule = method["recombine"] == "rule"
     out.append("ended: " + ("an answer was released" if error is None else error))
@@ -453,6 +482,19 @@ def write_trace(path, case, model, method, trace, released, error):
     for r in reports:
         out += [f"--- piece {r['n']} ({r['where']}): {r['status']} ---",
                 (r["report"] or r.get("reply") or "(no report)").strip("\n"), ""]
+    if trace.get("discussion"):
+        chat, why = trace["chat"], {"quiet": "every reader still taking part had replied NOTHING to the chat as it stood",
+                                    "limit": f"the limit of {method['rounds']} rounds was reached",
+                                    "full": "one more round might not have fitted the final reader"}
+        out += ["=" * 78, f"THE GROUP CHAT: {chat['rounds']} rounds, {chat['messages']} messages; ended {chat['ended']} ({why[chat['ended']]})",
+                "A reader is not asked again while nothing has changed for it, so not every reader has a turn in every round.", ""]
+        for number, turns in enumerate(trace["discussion"]["rounds"], 1):
+            out += [f"--- round {number} (asked: {', '.join('piece %d' % t['n'] for t in turns)}) ---"]
+            for t in turns:
+                if t["status"] == "said":
+                    out += [f"piece {t['n']} said:", t["said"].strip("\n"), ""]
+                else:
+                    out += [f"piece {t['n']}: " + ("NOTHING" if t["status"] == "nothing" else f"missed its turn ({t['status']})"), ""]
     final = outputs.get(max(outputs))
     out += ["=" * 78, "THE COMBINED ANSWER (recombine = rule: made by code from the readers' answers, no model call), before the egress filter"
             if by_rule else "THE FINAL READER'S REPLY, before the egress filter", "", str(final).strip("\n"), ""]
@@ -474,16 +516,20 @@ def record(run, trace_path, method, line):
     line["chat"] = trace["chat"] if trace else None
     if trace:
         write_trace(Path(trace_path), line["case_id"], line["auditor"].split(":", 1)[1], method, trace, line["raw"], line["error"])
-    return coverage_words(line["coverage"], line["error"])
+    return coverage_words(line["coverage"], line["error"]) + chat_words(line["chat"])
 
 
 def totals_words(t):
-    """The closing line of the intake about the readers of a batch."""
+    """The closing lines of the intake about the readers and the group chats of a batch. The chat numbers
+    are what shows whether the limit on rounds is too low or too high."""
     if t["readers"] is None:
         return "readers: not known (no case of this batch shows its coverage)"
-    r = t["readers"]
+    r, c = t["readers"], t["chats"]
     return (f"readers: {r['pieces']} pieces, {r['read']} read, {r['out_of_budget']} out of budget, {r['failed']} failed, "
-            f"{r['too_large']} too large to send, {r['unusable']} gave no usable answer" + (f"; coverage unknown for {t['coverage_unknown']} answered case(s)" if t["coverage_unknown"] else ""))
+            f"{r['too_large']} too large to send, {r['unusable']} gave no usable answer"
+            + (f"; coverage unknown for {t['coverage_unknown']} answered case(s)" if t["coverage_unknown"] else "")
+            + (f"\nchats: {c['chats']}; {c['quiet']} went quiet, {c['limit']} reached the limit, {c['full']} were full; "
+               f"{c['rounds']} rounds and {c['messages']} messages in all" if c else ""))
 
 
 def totals(lines):
@@ -502,8 +548,11 @@ def totals(lines):
     by_model = {}
     for l in partial:
         by_model[l["auditor"].split(":", 1)[1]] = by_model.get(l["auditor"].split(":", 1)[1], 0) + 1
+    chats = [l["chat"] for l in lines if l.get("chat")]
+    chats = {"chats": len(chats), **{end: sum(c["ended"] == end for c in chats) for end in ENDED},
+             "rounds": sum(c["rounds"] for c in chats), "messages": sum(c["messages"] for c in chats)} if chats else None
     return {"partial": len(partial), "partial_by_model": by_model,
-            "coverage_unknown": sum(1 for l in answered if not l.get("coverage")), "readers": readers, "chats": None}
+            "coverage_unknown": sum(1 for l in answered if not l.get("coverage")), "readers": readers, "chats": chats}
 
 
 def help_text():

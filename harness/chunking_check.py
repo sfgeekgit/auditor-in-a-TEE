@@ -339,6 +339,26 @@ def box_checks():
     check("box: ...and a spent budget still fails the step", run(llm) == {"step": 0, "type": "run_llm", "stage": "input", "status": "error", "result": "Step failed."})
 
 
+def made_line(model, coverage, error=None, chat=None):
+    """A made-up line of results.jsonl, for the batch totals."""
+    return {"case_id": "c", "auditor": f"box:{model}", "repeat": 0, "output": None if error else {}, "raw": None, "error": error,
+            "coverage": coverage, "chat": chat}
+
+
+def discussion_shown(talk):
+    """A discussion as a model is shown it."""
+    return chunking.common["discussion_text"](talk["rounds"])
+
+
+def twice(plan_text, data, behave, method):
+    """The audit run twice from start to finish: (model, line, words, trace) with every output visible, then with only the output stage."""
+    seen = []
+    for name, only_output in (("view-on", False), ("view-off", True)):
+        model = Model(behave)
+        seen.append((model, *intake_reads(box(plan_text, data, model, only_output=only_output), method, name)))
+    return seen
+
+
 # ======================================================================================
 # The file chunking.txt (spec 5.1, 5.2, 6.5)
 # ======================================================================================
@@ -726,6 +746,175 @@ check("output instructions long enough to push an answer reader over the limit a
       and says(MIX, model="tiny-20k", instructions=long_instructions) is None)
 
 # ======================================================================================
+# The group chat (spec 6.4, 10.2)
+# ======================================================================================
+CHAT = "split = files\nread = findings\nrecombine = discussion\n"
+THREE = {"1-runs.md": "RUN R-9 used model version 6 for the March training run.\n",
+         "2-approvals.md": "APPROVAL-77: model version 6 approved by the review board on 2026-03-02.\nOther routine notes.\n",
+         "3-schedule.md": "Scheduler: RUN R-9 started 2026-03-01 and ended 2026-03-04.\n"}
+QUESTION = "did anyone see an approval for version 6?"
+
+def nick(kind, n, prompt):
+    """Nick's example. A asks; B, shown the question beside its own piece, finds the approval it had no reason
+    to report; C, shown B's date beside its own piece, checks when the run started."""
+    if kind == "final":
+        return ANSWER
+    if kind == "reader":
+        return {1: "RUN R-9 used version 6. OPEN QUESTION: " + QUESTION, 2: "Nothing relevant in this piece.", 3: "RUN R-9 is in the schedule."}[n]
+    if n == 2 and QUESTION in prompt and "APPROVAL-77" in prompt and "Reader of piece 2:" not in prompt:
+        return "Yes. APPROVAL-77 approves version 6, dated 2026-03-02."
+    if n == 3 and "dated 2026-03-02" in prompt and "Reader of piece 3:" not in prompt:
+        return "RUN R-9 started 2026-03-01, one day before that approval."
+    return "NOTHING"
+
+f = folder("chat", CHAT, cases={"case_a": THREE})
+err, chat_method, texts, numbers = bi.chunking_of(f, "small-40k", BUDGET)
+chat_plan = plan_for(f)
+chat_data = bi.case_data(f, "case_a", chat_method)[1]
+model = Model(nick)
+reply = box(chat_plan, chat_data, model)
+talk = json.loads(step_output(reply, "Discussion", chat_plan))
+check("with no rounds line the limit is 10, and the dry run counts a call per piece for every round",
+      err is None and chat_method["rounds"] == 10 and numbers["calls"] == 1 + 3 + 3 * 10 + 1)
+check("a chat plan has the Discussion step between the Readers and the Final Reader, and the filter reads step 4",
+      [st["title"] for st in yaml.safe_load(chat_plan)["steps"]] == ["Request Scope Check", "Split", "Readers", "Discussion", "Final Reader", "Egress Filter"]
+      and "str(step_4_output)" in yaml.safe_load(chat_plan)["steps"][5]["code"] and yaml.safe_load(chat_plan)["steps"][3]["inputs"] == ["ask"])
+check("Nick's example: in round 1 reader B is shown A's question beside its own piece and answers with the fact and the date",
+      talk["rounds"][0] == [{"n": 1, "status": "nothing", "said": None},
+                            {"n": 2, "status": "said", "said": "Yes. APPROVAL-77 approves version 6, dated 2026-03-02."},
+                            {"n": 3, "status": "nothing", "said": None}])
+check("...in round 2 reader C is shown B's date beside its own piece and replies with a new finding",
+      {"n": 3, "status": "said", "said": "RUN R-9 started 2026-03-01, one day before that approval."} in talk["rounds"][1])
+final = model.prompts("final")[0]
+check("...and the final reader is given C's finding, under round 2, after the reports",
+      "--- Round 2 ---\n\nReader of piece 3:\nRUN R-9 started 2026-03-01, one day before that approval." in final
+      and final.index("=== REPORT 3 of 3") < final.index("WHAT THE READERS THEN SAID TO EACH OTHER") < final.index("--- Round 1 ---")
+      and "Reader of piece 2:\nYes. APPROVAL-77" in final and reply["status"] == "completed")
+check("the chat ends as quiet when every reader still taking part has replied NOTHING to the chat as it stands",
+      talk["ended"] == "quiet" and len(talk["rounds"]) == 3 and all(t["status"] == "nothing" for t in talk["rounds"][2]) and len(talk["rounds"][2]) == 3)
+check("the readers of a round do not see each other's messages of the same round",
+      all("dated 2026-03-02" not in p for p in model.prompts("turn") if "(Nothing has been said yet. This is the first round.)" in p)
+      and sum("(Nothing has been said yet. This is the first round.)" in p for p in model.prompts("turn")) == 3)
+first, turn = model.prompts("reader", 2)[0], model.prompts("turn", 2)[0]
+end_of_piece = first.index("END OF YOUR PIECE") + len("END OF YOUR PIECE\n")
+check("for one piece, the prompt of its first reading and of its discussion turn are the same from the first character to the end of the piece",
+      first[:end_of_piece] == turn[:end_of_piece] and THREE["2-approvals.md"] in turn and THREE["1-runs.md"] not in turn)
+line, words, trace = intake_reads(reply, chat_method, "chat")
+check("the records say how the chat went: rounds, messages, how it ended",
+      line["chat"] == {"rounds": 3, "messages": 2, "ended": "quiet"} and words == "all 3 pieces read; chat 3 rounds, 2 messages, went quiet")
+check("the trace file holds the whole chat: every round, every message with its piece, every NOTHING",
+      all(text in trace for text in ("THE GROUP CHAT: 3 rounds, 2 messages; ended quiet", "--- round 1 (asked: piece 1, piece 2, piece 3) ---",
+                                     "piece 2 said:\nYes. APPROVAL-77 approves version 6, dated 2026-03-02.", "piece 1: NOTHING",
+                                     "piece 3 said:\nRUN R-9 started 2026-03-01", "THE FINAL READER'S REPLY")))
+
+(on_model, on_line, on_words, on_trace), (off_model, off_line, off_words, off_trace) = twice(chat_plan, chat_data, nick, chat_method)
+by_round = lambda m: sorted((k, n, p) for k, n, p in m.calls)
+check("view on and off, with the chat: the model was sent the same prompts both times, compared by piece and by round",
+      by_round(on_model) == by_round(off_model) and len(on_model.calls) == 3 + 9 + 1)
+check("...the grader's line holds the same answer; with the view on the chat is recorded and traced, with it off both fields are null and nothing is written",
+      (on_line["output"], on_line["raw"]) == (off_line["output"], off_line["raw"]) and on_line["chat"]["rounds"] == 3 and "THE GROUP CHAT" in on_trace
+      and off_line["chat"] is None and off_line["coverage"] is None and off_trace is None and off_line["error"] is None)
+
+talker = lambda kind, n, prompt: ANSWER if kind == "final" else ("A report." if kind == "reader" else f"Piece {n} has one more thing to say.")
+f3 = folder("chat-3", CHAT + "rounds = 3\n", cases={"case_a": THREE})
+model = Model(talker)
+talk = json.loads(step_output(box(plan_for(f3), chat_data, model), "Discussion", chat_plan))
+check("the chat ends as limit after `rounds` rounds and never runs more", talk["ended"] == "limit" and len(talk["rounds"]) == 3 and len(model.prompts("turn")) == 9)
+model = Model(talker)
+talk = json.loads(step_output(box(chat_plan, chat_data, model), "Discussion", chat_plan))
+check("...which is 10 rounds when the folder does not say", talk["ended"] == "limit" and len(talk["rounds"]) == 10)
+check("rounds must be a whole number from 1 to 50", says(CHAT + "rounds = 0\n", cases={"case_a": THREE}) == "chunking.txt line 4: rounds = 0 must be a whole number, from 1 to 50"
+      and says(MIX + "rounds = 3\n") == "chunking.txt line 5: rounds belongs to recombine = discussion, not to recombine = final reader")
+
+def one_fails(kind, n, prompt):
+    if kind != "turn":
+        return ANSWER if kind == "final" else "A report."
+    return ("", "failed") if n == 2 and "could not take its turn" not in prompt else "NOTHING"
+model = Model(one_fails)
+reply = box(chat_plan, chat_data, model)
+talk = json.loads(step_output(reply, "Discussion", chat_plan))
+check("a round in which nobody said anything but one reader's call failed is not quiet; in the next round only that reader is asked again",
+      [[(t["n"], t["status"]) for t in turns] for turns in talk["rounds"]] == [[(1, "nothing"), (2, "failed"), (3, "nothing")], [(2, "nothing")]]
+      and talk["ended"] == "quiet")
+check("...and the final reader is told that the reader could not take its turn, which is not shown as nothing to add",
+      "The reader of piece 2 could not take its turn in this round." in model.prompts("final")[0]
+      and "did not look. It does not mean that it had nothing to add." in model.prompts("final")[0])
+
+def kinds(kind, n, prompt):
+    if kind != "turn":
+        return ANSWER if kind == "final" else "A report."
+    first_round = "(Nothing has been said yet. This is the first round.)" in prompt
+    return {1: "NOTHING.", 2: ("", "budget"), 3: ("", "failed")}[n] if first_round else "NOTHING"
+model = Model(kinds)
+reply = box(chat_plan, chat_data, model)
+talk = json.loads(step_output(reply, "Discussion", chat_plan))
+final = model.prompts("final")[0]
+check("a reply of NOTHING, a turn that ran out of budget and a turn that failed get different statuses",
+      [(t["n"], t["status"]) for t in talk["rounds"][0]] == [(1, "nothing"), (2, "out of budget"), (3, "failed")])
+check("...the first is not shown to the final reader; the others are, as missed turns",
+      "The reader of piece 2 could not take its turn in this round.\n\nThe reader of piece 3 could not take its turn in this round." in final
+      and "piece 1 could not" not in final and "Reader of piece 1" not in final)
+line, words, trace = intake_reads(reply, chat_method, "chat-missed")
+check("...and the trace gives the reason for each missed turn", "piece 2: missed its turn (out of budget)" in trace and "piece 3: missed its turn (failed)" in trace
+      and line["coverage"]["not_read"] == {})
+
+def b_failed(kind, n, prompt):
+    return ("", "failed") if (kind, n) == ("reader", 2) else nick(kind, n, prompt)
+model = Model(b_failed)
+reply = box(chat_plan, chat_data, model)
+check("a reader whose first reading failed is given no turn, and its piece stays not read",
+      model.prompts("turn", 2) == [] and len(model.prompts("turn", 1)) >= 1 and "Not read: piece 2." in model.prompts("final")[0]
+      and intake_reads(reply, chat_method, "chat-b-failed")[0]["coverage"]["not_read"] == {"2": "failed"})
+model = Model(lambda kind, n, prompt: ("", "failed"))
+reply = box(chat_plan, chat_data, model)
+check("when every reader failed, the Discussion makes no call and has no round, and the case ends with the fixed string",
+      json.loads(step_output(reply, "Discussion", chat_plan))["rounds"] == [] and model.prompts("turn") == [] and model.prompts("final") == []
+      and step_output(reply, "Final Reader", chat_plan) == "INVALID_CHUNKING: no reader returned a report")
+names = {"SETTINGS_TEXT": json.dumps(chunking.settings(chat_method, 40000, BUDGET, texts)), "step_1_output": "[]", "step_2_output": "INVALID_CHUNKING: step failed", "ask": model}
+check("with a failed Readers output before it, the Discussion makes no call",
+      chunking.run_step(chunking.step_code("discuss.py", json.loads(names["SETTINGS_TEXT"])), **names) == "INVALID_CHUNKING: step failed" and model.prompts("turn") == [])
+
+# The chat and the room: a window of 20,000 tokens leaves a prompt 18,800 bytes.
+wordy = lambda size: (lambda kind, n, prompt: ANSWER if kind == "final" else ("A report." if kind == "reader" else f"Piece {n}: " + "more to say. " * (size // 13)))
+tiny_chat = plan_for(f, "tiny-20k")
+model = Model(wordy(1300))
+reply = box(tiny_chat, chat_data, model)
+talk = json.loads(step_output(reply, "Discussion", tiny_chat))
+check("the chat ends as full when the reports and the chat leave the final reader less room than one more round is asked to take",
+      talk["ended"] == "full" and 1 <= len(talk["rounds"]) < 10 and reply["status"] == "completed" and len(model.prompts("final")) == 1)
+model = Model(wordy(7000))
+reply = box(tiny_chat, chat_data, model)
+talk = json.loads(step_output(reply, "Discussion", tiny_chat))
+line, words, trace = intake_reads(reply, chat_method, "chat-overfull")
+check("when the readers wrote far more than asked in the last round before a full ending, the case ends 'too large for the final reader', with no final call",
+      talk["ended"] == "full" and step_output(reply, "Final Reader", tiny_chat) == "INVALID_CHUNKING: too large for the final reader"
+      and model.prompts("final") == [] and line["error"] == "blocked: INVALID_CHUNKING: too large for the final reader")
+check("...and the Discussion output, the records and the trace still hold the whole chat",
+      sum(t["status"] == "said" for turns in talk["rounds"] for t in turns) == 3 and line["chat"]["ended"] == "full" and "more to say." in trace)
+big_piece = {"1-big.md": "a long record line\n" * 600, "2-small.md": "a short record\n", "3-small.md": "another short record\n"}
+fb = folder("chat-big", CHAT, cases={"case_a": big_piece})
+model = Model(wordy(2500))
+reply = box(plan_for(fb, "tiny-20k"), bi.case_data(fb, "case_a", chat_method)[1], model)
+talk = json.loads(step_output(reply, "Discussion", chat_plan))
+turns_of_1 = [t["status"] for turns in talk["rounds"] for t in turns if t["n"] == 1]
+check("a reader whose turn no longer passes the size rule misses the turn with the reason too large and is never asked again",
+      "too large" in turns_of_1 and turns_of_1[turns_of_1.index("too large") + 1:] == []
+      and "The reader of piece 1 could not take its turn in this round." in discussion_shown(talk))
+
+fh = folder("chat-hidden", "split = files\nread = own task\nagreement = hidden\nrecombine = discussion\n", cases={"case_a": THREE}, files={"reader_task.txt": TASK})
+model = Model(nick)
+box(plan_for(fh), chat_data, model)
+check("agreement = hidden: no discussion turn holds the agreement, and the final reader's prompt still does",
+      len(model.prompts("turn")) >= 3 and all("CLAIM" not in p for p in model.prompts("turn") + model.prompts("reader")) and model.prompts("final")[0].startswith(AGREEMENT))
+t = chunking.totals([{**made_line("m1", {"pieces": 3, "not_read": {}}), "chat": {"rounds": 3, "messages": 2, "ended": "quiet"}},
+                     {**made_line("m1", {"pieces": 3, "not_read": {}}), "chat": {"rounds": 10, "messages": 30, "ended": "limit"}},
+                     {**made_line("m1", {"pieces": 3, "not_read": {}}, error="blocked: INVALID_CHUNKING: too large for the final reader"), "chat": {"rounds": 2, "messages": 6, "ended": "full"}},
+                     made_line("m1", None)])
+check("the batch totals count the chats, how each ended, and the rounds and messages in all",
+      t["chats"] == {"chats": 3, "quiet": 1, "limit": 1, "full": 1, "rounds": 15, "messages": 38}
+      and "chats: 3; 1 went quiet, 1 reached the limit, 1 were full; 15 rounds and 38 messages in all" in chunking.totals_words(t))
+
+# ======================================================================================
 # The plan (spec 9.1, 12.5)
 # ======================================================================================
 fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))
@@ -759,14 +948,6 @@ check("a one-pass plan handed to the guard of a chunked folder stops the intake;
 # ======================================================================================
 # The view on and off (spec 10.3, 11.4): the same audit, with and without the step outputs
 # ======================================================================================
-def twice(plan_text, data, behave, method):
-    """The audit run twice from start to finish: (model, line, words, trace) with every output visible, then with only the output stage."""
-    seen = []
-    for name, only_output in (("view-on", False), ("view-off", True)):
-        model = Model(behave)
-        seen.append((model, *intake_reads(box(plan_text, data, model, only_output=only_output), method, name)))
-    return seen
-
 (on_model, on_line, on_words, on_trace), (off_model, off_line, off_words, off_trace) = twice(plan, data, some_fail, method)
 check("view on and off: the model was sent the same prompts both times", sorted(on_model.calls) == sorted(off_model.calls))
 check("...the line for the grader holds the same output and raw both times",
@@ -785,9 +966,6 @@ check("a failed chunked case whose outputs are hidden reads 'stage query failed'
 # ======================================================================================
 # The records (spec 10.3)
 # ======================================================================================
-def made_line(model, coverage, error=None, chat=None):
-    return {"case_id": "c", "auditor": f"box:{model}", "repeat": 0, "output": None if error else {}, "raw": None, "error": error,
-            "coverage": coverage, "chat": chat}
 batch = [made_line("m1", {"pieces": 10, "not_read": {}}),
          made_line("m1", {"pieces": 10, "not_read": {"3": "out of budget", "4": "too large", "9": "unusable"}}),
          made_line("m2", {"pieces": 10, "not_read": {"1": "failed"}}),

@@ -142,10 +142,38 @@ def reports_text(S, reports):
     return "\n\n".join(parts)
 
 
+def discussion_text(rounds):
+    """What a model is shown of the discussion: under each round, the messages with the number of the
+    piece whose reader wrote them, and one line for every reader that could not take its turn. A reader
+    that replied NOTHING is not listed."""
+    parts = []
+    for number, turns in enumerate(rounds, 1):
+        lines = ["Reader of piece %d:\n%s" % (t["n"], t["said"].strip("\n")) for t in turns if t["status"] == "said"]
+        lines += ["The reader of piece %d could not take its turn in this round." % t["n"]
+                  for t in turns if t["status"] not in ("said", "nothing")]
+        parts.append("--- Round %d ---\n\n%s" % (number, "\n\n".join(lines) or "(Nothing was said in this round.)"))
+    return "\n\n".join(parts)
+
+
+def turn_prompt(S, piece, count, reports, rounds):
+    """A reader's turn in the discussion: the same start as its first prompt (so its piece again), then
+    all the reports, everything said so far, and what a turn is for."""
+    return reader_start(S, piece, count) + fill(S["wording"]["discuss"], {
+        "REPORTS": reports_text(S, reports), "NUMBER": str(piece["n"]),
+        "DISCUSSION": discussion_text(rounds) or "(Nothing has been said yet. This is the first round.)"})
+
+
 def final_prompt(S, reports, discussion=None):
-    """The final reader's prompt: the agreement, what the readers handed forward, the output instructions."""
+    """The final reader's prompt: the agreement, what the readers handed forward (with the whole
+    discussion, when there was one), the output instructions."""
+    said = ""
+    if discussion is not None:
+        said = ("\nWHAT THE READERS THEN SAID TO EACH OTHER\n\n"
+                "A line saying that a reader could not take its turn means that this reader\n"
+                "did not look. It does not mean that it had nothing to add.\n\n%s\n"
+                % (discussion_text(discussion["rounds"]) or "(The readers said nothing to each other.)"))
     return fill(S["wording"]["final"], {
         "AGREEMENT": S["agreement"].rstrip("\n"), "WHAT": WHAT[S["read"]], "HINTS": hints_block(S),
-        "REPORTS": reports_text(S, reports), "DISCUSSION": "",
+        "REPORTS": reports_text(S, reports), "DISCUSSION": said,
         "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n")})
 # ---- end of chunk/common.py ----------------------------------------------------------------

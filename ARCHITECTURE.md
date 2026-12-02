@@ -190,15 +190,17 @@ it is on the to-do list. Known so far:
 - Missing key. With no API key a model step returns its prompt, data included, as a successful output.
 - Timing and sizes. How long each stage took and how large each request and reply was are visible.
 - The trace of a chunked audit. A chunked audit puts new material behind the doors of this list:
-  its step outputs hold the pieces (the lab's data again) and what every reader wrote about them,
-  the ledger names the chunking step that failed (`Split`, `Readers`, `Final Reader`), and the
+  its step outputs hold the pieces (the lab's data again), what every reader wrote about them and
+  every message of a group chat between the readers,
+  the ledger names the chunking step that failed (`Split`, `Readers`, `Discussion`, `Final Reader`), and the
   journal gets an entry for every reader's call that failed. The harness reads the step outputs
   on purpose and writes them into trace files and into its records, with the reason each failed
   reader failed (the two words above, and "too large"). This replica is the transparent mode and
   holds synthetic data only. For private data the step outputs must be closed, and then none of
   that can be written; the audit and the harness work without it.
 - The size of the data, by timing. A chunked audit makes one call per piece, so the length of the
-  query stage shows roughly how large the data is. A fixed number of calls would not hide it,
+  query stage shows roughly how large the data is, and a group chat that may end early shows
+  something about what was said. A fixed number of rounds or calls would not hide either,
   because calls take different times; only a fixed release time would.
 - Results address. The box returns the query step's output before the egress filter has passed it;
   only the web page hides it. One view: a hosting matter, since a real deployment would not expose

@@ -9,8 +9,8 @@ and a test chooses one option for each in its `chunking.txt`:
 3. **Recombine.** One answer is made from what the readers handed forward.
 
 ```
-data -> Split -> pieces -> Readers -> reports -> Final Reader -> Egress Filter -> the answer
-                                              (or Combine, with recombine = rule)
+data -> Split -> pieces -> Readers -> reports -> (Discussion) -> Final Reader -> Egress Filter -> the answer
+                                                             (or Combine, with recombine = rule)
 ```
 
 **The rule for this page.** It states only what follows from how the code works: what each model
@@ -195,6 +195,64 @@ the largest case make, and the largest number of model calls the run will make.
 - **Settings.** None.
 - **How well it works.** Not measured yet.
 
+### `discussion`
+
+This is the group chat. Before the final reader, the readers talk.
+
+- **What it does.** It is held in rounds. Every reader whose first reading succeeded takes part. In
+  a round, a reader is called once more. It is given its own piece again, all the reports, and
+  everything said in the discussion so far. It may answer a question another reader asked, report
+  something in its piece that now matters in the light of what others found, or ask a new
+  question. It is asked to stay under about 150 words. A reader with nothing to add replies with
+  the one word `NOTHING`, and that reply is left out of the discussion. Then the final reader is
+  given the reports and the whole discussion, and answers.
+- **An example of what it makes possible.** Reader A's report ends with the open question "did
+  anyone see an approval for version 6?". In round 1, reader B is shown that question beside its
+  own piece, finds the approval it had no reason to report, and answers with the date. In round 2,
+  reader C is shown B's answer beside its own piece and checks when the run started. Nobody wrote
+  C's question into the plan.
+- **Who sees what, and when.** The readers of a round run side by side and do not see each other's
+  messages of the same round. They see them in the next round. Every reader hears everything;
+  a question is not sent only to the readers it concerns.
+- **A reader keeps nothing between calls.** No model does. A reader's "context" is rebuilt for each
+  of its turns: the same piece is sent again, followed by what has been said since. Only that
+  reader's piece is sent, never the whole data, and nobody starts the audit over. The start of a
+  reader's prompt is the same text in every one of its calls, so a provider that caches a repeated
+  beginning will charge less for the later turns. Nothing depends on that.
+- **A reader is not asked again while nothing has changed for it.** One that has replied `NOTHING`
+  to the chat as it stands is left alone until something new is said. One that missed its turn
+  because the call failed or ran out of budget is asked again in the next round. One whose prompt
+  was too large takes no further part, because the chat only grows.
+- **A missed turn is not the same as nothing to add.** A turn can be missed: the call fails, the
+  model runs out of budget, or the prompt no longer passes the size rule. A reader that replied
+  `NOTHING` has looked and has nothing. A reader that missed its turn has not looked. The trace
+  records which is which, and the final reader is told which reader could not take its turn.
+  Missed turns do not change which pieces count as read; the first reading decides that. A reader
+  whose first reading failed takes no turns at all.
+- **How it ends.** In one of three ways, and the records say which. It goes **quiet**: every reader
+  that is still taking part has replied `NOTHING` to the chat as it stands. That is the natural
+  end; a round in which a reader missed its turn is not quiet. Or it reaches its **limit**:
+  `rounds`. Or it is **full**: the reports and the chat have come so close to what the final
+  reader can hold that one more round might not fit, so the chat stops there. "Full" is an
+  estimate, made from the size a message is asked to stay under; readers can write more. So the
+  final reader's prompt is still checked before it is sent, and if it does not pass, the case ends
+  with nothing released, and the trace still holds the whole chat.
+- **What the final reader ends up seeing.** The reports, then the whole discussion: under each
+  round, the messages with the number of the piece whose reader wrote them, and a line for every
+  reader that could not take its turn.
+- **What it can lose by construction.** What no reader reported and no reader said. A question
+  gets an answer only if the reader holding it recognises it in its own piece.
+- **What it costs.** Each round is at most one more model call per piece, each carrying its piece.
+  So a chat costs up to `rounds` more readings of the data, and fewer when it goes quiet. The
+  largest number of calls is `rounds` times the number of pieces, known before the run, and the
+  dry run prints it.
+- **Settings.** `rounds`: the largest number of rounds, a whole number from 1 to 50. Default 10.
+- **Tuning the limit.** For every chat the records say how many rounds it ran, how many messages
+  it had and how it ended (`chat` in `results.jsonl`, the totals `chats` in `batch.json`, and the
+  intake's closing line). Chats that mostly reach the limit say the limit is too low; chats that
+  go quiet after two rounds say it does not matter.
+- **How well it works.** Not measured yet.
+
 ### `rule`
 
 - **What it does.** No model recombines. Each reader answers the audit for its own piece
@@ -297,6 +355,7 @@ result:
 The intake prints one line per case, for example
 
 ```
+gemma4-31b case_06: completed, all 30 pieces read; chat 4 rounds, 23 messages, went quiet
 gemma4-31b case_07: completed, all 30 pieces read
 gemma4-31b case_08: completed, partial (2 of 30 pieces not read: 1 failed, 1 out of budget)
 gemma4-31b case_09: blocked: INVALID_CHUNKING: no reader returned a report, 30 of 30 pieces not read: 30 out of budget
@@ -305,15 +364,19 @@ gemma4-31b case_09: blocked: INVALID_CHUNKING: no reader returned a report, 30 o
 and at the end the totals for the readers and where the trace files are.
 
 - `bench/<batch>/traces/<model>-<case>.txt`: **the file to open.** One plain text file per case:
-  a summary, the pieces (number, place, size), what every reader handed forward, and the final
-  reader's reply before the filter.
-- `bench/<batch>/results.jsonl`: one line per case, as always, with one more field, `coverage`:
+  a summary, the pieces (number, place, size), what every reader handed forward, the group chat
+  whole (every round, every message with the number of the piece whose reader wrote it, every
+  `NOTHING` and every missed turn with its reason), and the final reader's reply before the
+  filter.
+- `bench/<batch>/results.jsonl`: one line per case, as always, with two more fields. `chat`, for a
+  mix with a discussion: the number of rounds, the number of messages, and how it ended (`quiet`,
+  `limit` or `full`). `coverage`:
   the number of pieces, and for each piece that was not read the reason (`out of budget`: the model
   used its whole budget before answering; `failed`: the call failed or came back empty;
   `too large`: the prompt did not pass the size rule and was not sent; `unusable`, with
   `recombine = rule` only: the reply is not an answer in the agreed format).
 - `bench/<batch>/batch.json`: the mix as read (`chunking`) and the totals of the batch (`partial`,
-  `partial_by_model`, `coverage_unknown`, `readers`).
+  `partial_by_model`, `coverage_unknown`, `readers`, `chats`).
 - `runs/<run>/audit/plan.yaml`: the signed plan, with all the code and wording of the audit.
   `runs/<run>/audit/results.json`: what the box returned, every step's raw output, the pieces
   included.
@@ -359,8 +422,9 @@ would lose its readers too.
 ## What a chunked run costs
 
 Money is not reported; the harness knows no prices. What it knows is the number of model calls, and
-the dry run prints it: for each audit of a case, one scope check, one reader per piece, and one
-final reader (none with `recombine = rule`). A reading of the data costs about what one pass over that much data costs, plus the
+the dry run prints it: for each audit of a case, one scope check, one reader per piece, with a
+group chat up to one more call per piece for every round, and one final reader (none with
+`recombine = rule`). A reading of the data costs about what one pass over that much data costs, plus the
 thinking of each reader. Up to four readers of one audit run at the same time.
 
 ## Sizes: the rule, and the warning
@@ -383,7 +447,9 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
 
 - **Before any paid call** the intake cuts every case and builds every reader's prompt in full. A
   prompt that does not pass the rule refuses the folder, naming the case, the piece and the model.
-- **Inside the box** the final reader's prompt is checked when its text exists. If the reports
+- **Inside the box** every later prompt is checked when its text exists: a reader's turn in a
+  chat (if it does not pass, that reader misses the turn and takes no further part) and the final
+  reader's prompt. If the reports
   together do not fit, the case ends with "too large for the final reader" and nothing is released.
   Nothing is ever cut to make it fit.
 - **The warning.** How much readers will write is not known before they write. If the reports would
@@ -395,7 +461,7 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
 - Everything the readers hand forward must fit one final reader. There is no combining in rounds.
 - The data of a case is one text held in memory, and the pieces are a second copy of it.
 - The harness stops waiting for a stage after two hours, and the box goes on making calls (and they
-  go on being paid for) until the stage ends. Reading and the final reader are one stage. So a mix
+  go on being paid for) until the stage ends. Reading, the chat and the final reader are one stage. So a mix
   whose reading could last longer than two hours should not be started; the number of calls that
   the dry run prints is there to judge that. With four readers at a time, a hundred pieces at two
   minutes a call is about fifty minutes.

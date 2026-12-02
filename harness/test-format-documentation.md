@@ -70,7 +70,7 @@ Each line reads `name = value`. Blank lines and lines starting with `#` are igno
 
 - `split` — how the evidence is cut into pieces. Today: `consecutive` (pieces in the order of the evidence, cut at the start of a paragraph where the size allows) or `files` (you hand each case over already in pieces, see below).
 - `read` — what each reader does with its piece. Today: `own task` (each reader does the task you wrote in `reader_task.txt`), `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces) or `answer` (each reader answers the whole audit for its piece alone, in your output format).
-- `recombine` — how one answer is made. Today: `final reader` (one model call answers from the readers' reports) or `rule` (no model: the answers of the pieces are combined by fixed rules that you give, see below).
+- `recombine` — how one answer is made. Today: `final reader` (one model call answers from the readers' reports), `discussion` (a group chat: the readers first talk to each other, then a final reader answers, see below) or `rule` (no model: the answers of the pieces are combined by fixed rules that you give, see below).
 
 `piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000. With `split = files` there is no `piece` line: your files are the pieces.
 
@@ -119,6 +119,23 @@ recombine = final reader
 - The harness never cuts your files. If a file is too large for the model, the test is refused before any paid call, and the message names the case, the file and the model. Use smaller files, a model with a larger context, or a smaller `--max-tokens`.
 - `bundles`, or the folder of one case, can be shared by pointer like any other part.
 
+### A group chat between the readers
+
+With `recombine = discussion` the readers talk before the final reader answers:
+
+```text
+split     = consecutive
+piece     = 100000
+read      = findings
+recombine = discussion
+```
+
+After every reader has reported on its piece, the chat runs in rounds. In a round each reader is called again. It is given its own piece once more, all the reports, and everything said so far. It can answer a question another reader asked, report something in its piece that now matters, or ask something new. A reader with nothing to add says so and is left alone until something new is said. So reader B can hear a finding from reader A, look at its own piece again, and answer a question nobody knew to ask beforehand.
+
+The chat ends when nobody has anything more to add, or after 10 rounds, or when one more round might no longer fit the final reader. A line `rounds = 4` sets another limit, from 1 to 50. Then the final reader answers from the reports and the whole chat.
+
+A round costs up to one more model call per piece, each carrying its piece, so a chat can cost up to `rounds` more readings of the evidence. `--dry-run` prints the largest number of calls. You can read the whole chat of every case afterwards in its trace file (see "Reading the results of a chunked test").
+
 ### Combining the pieces' answers by a fixed rule
 
 With `read = answer` and `recombine = rule` no model recombines. Each reader answers the audit for its own piece in your output format, and code makes one answer out of those answers, field by field. You say how, with one `combine` line for every field at the top of your `schema.json`:
@@ -158,8 +175,8 @@ Write hints that apply however the evidence is chunked. If a rule changes the ve
 
 A reader can fail: the model spends its whole budget thinking, or the call fails. The case is then **partial**. It still gets an answer, the final reader is told which piece was not read, and the batch goes on. A partial answer can be wrong in either direction, because the piece that was not read may hold the violation or the record that excuses it. The harness prints how many cases were partial, `results.jsonl` says for each case how many pieces there were and which were not read (`coverage`), and `batch.json` has the totals. Your grader sees a partial case as an answered case.
 
-To see what happened inside a case, open its trace file. The batch folder has a folder `traces` with one plain text file per case: the pieces, what every reader wrote, and the final reader's reply. The harness prints where these files are when the batch ends.
+To see what happened inside a case, open its trace file. The batch folder has a folder `traces` with one plain text file per case: the pieces, what every reader wrote, the whole group chat if there was one (every round, every message, and who had nothing to add or missed a turn), and the final reader's reply. `results.jsonl` also says for each case how many rounds its chat ran, how many messages it had, and how it ended (`chat`). The harness prints where these files are when the batch ends.
 
 This works because the test server shows everything that happens inside an audit. That is right for synthetic data and would be wrong for real data; a production auditor would release the answer and nothing else.
 
-Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task), `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording), `/opt/loyalty/bench-dev/hard-files` (cases handed over as files) and `/opt/loyalty/bench-dev/hard-rule` (answers combined by rule).
+Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task), `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording), `/opt/loyalty/bench-dev/hard-files` (cases handed over as files), `/opt/loyalty/bench-dev/hard-chat` (a group chat) and `/opt/loyalty/bench-dev/hard-rule` (answers combined by rule).
