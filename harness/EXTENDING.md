@@ -753,8 +753,8 @@ task for the readers, in `reader_task.txt`, with the setting `agreement = shown 
 `read = answer`, `read = passages` and `read = summary` (both with the setting `keep`);
 `recombine = final reader`, `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
-by fixed rules, the `combine <field>` lines); the settings `piece` and `shared` (a file every reader is given, with `files`); and `retries`,
-which belongs to every mix. The fit check refuses
+by fixed rules, the `combine <field>` lines); the settings `piece`, `overlap` and `boundary` (for `consecutive`) and `shared` (a file every
+reader is given, with `files`); and `retries`, which belongs to every mix. The fit check refuses
 `rule` after any way to read but `answer`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
 
@@ -850,6 +850,19 @@ that nobody believes a task is in effect when it is not. Deliberately not there:
 wording for the final reader, a reader's prompt with none of the harness's text around it, and
 hiding the agreement from readers that use the harness's wording (its tasks speak of "the audit
 described at the top" and need it).
+
+**How `consecutive` cuts** (`chunk/split.py`). It works on lines, numbered from 1 over the whole
+of the data as an editor counts them. The size of a piece is everything the reader is given as
+its piece, the overlap included, so the room for fresh text is `piece` in the first piece and
+`piece` less `overlap` afterwards; a line longer than that room is cut into parts first, without
+which a piece could not keep to its size. A piece is filled until the next line would not fit,
+and then the cut moves back to the best place in the second half of the piece: the last line that
+starts with the `boundary` text, else the last line after a blank line, else where the size put
+it. Only the second half is searched, which keeps a piece from becoming very small. Every piece
+takes at least one line of fresh text, so the split always ends. With no overlap the pieces
+joined together are exactly the data. The overlap repeats the last whole lines of the piece
+before, up to `overlap` characters. `boundary` is written in double quotes when it ends in a
+space, because spaces around a value are dropped.
 
 **A case handed over as files** (`split = files`; Nick, 2026-12-01). The author cuts the data and
 the harness does not: a case is a folder `bundles/<case>/`, each file in it is one piece, in the

@@ -56,7 +56,7 @@ MESSAGE_CHARS = 1000       # about 150 words (discuss.txt): one message in a gro
 OPTIONS = {
     "split": {
         "consecutive": {"needs": [], "gives": ["pieces", "in order"],
-                        "says": "pieces in the order of the data, cut at paragraph starts where the size allows"},
+                        "says": "pieces in the order of the data, cut at natural places, with an optional overlap"},
         "files": {"needs": [], "gives": ["pieces", "in order"],
                   "says": "the author hands each case over already in pieces: a folder per case, one file per piece"},
     },
@@ -91,6 +91,11 @@ STEPS = ["split", "read", "recombine"]
 SETTINGS = {
     "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
               "says": "the largest size of a piece, in characters; required, no default"},
+    "overlap": {"of": [("split", "consecutive")], "default": 0, "low": 0, "high": None,
+                "says": "how many characters of the piece before are repeated at the start of each piece, 0 to half of piece; default 0"},
+    "boundary": {"of": [("split", "consecutive")], "default": "", "text": True,
+                 "says": 'a text that starts a line wherever a new record or section begins; cuts are placed at such lines where the '
+                         'size allows. Written in double quotes if it ends in a space: boundary = "### ". Default none'},
     "shared": {"of": [("split", "files")], "default": "", "text": True,
                "says": "the name of one file, present in every case's folder, that every reader is given beside its own piece; default none"},
     "keep": {"of": [("read", "passages"), ("read", "summary")], "default": 0.1, "share": True,
@@ -211,8 +216,9 @@ def read_method(folder):
             if values[name] not in s["choices"]:
                 return f"chunking.txt line {at[name]}: {name} = {values[name]} must be {' or '.join(s['choices'])}"
             continue
-        if "text" in s:
-            method[name] = values[name]
+        if "text" in s:      # spaces around a value are dropped, so a text that ends in a space is written in double quotes
+            quoted = len(values[name]) >= 2 and values[name][0] == values[name][-1] == '"'
+            method[name] = values[name][1:-1] if quoted else values[name]
             continue
         if "share" in s:
             try:
@@ -229,6 +235,9 @@ def read_method(folder):
         if method[name] is None or method[name] < s["low"] or (s["high"] is not None and method[name] > s["high"]):
             limit = f"at least {s['low']}" if s["high"] is None else f"from {s['low']} to {s['high']}"
             return f"chunking.txt line {at[name]}: {name} = {values[name]} must be a whole number, {limit}"
+    if method.get("overlap", 0) > method.get("piece", 0) // 2:
+        return (f"chunking.txt line {at['overlap']}: overlap = {method['overlap']} must be a whole number from 0 to half of piece "
+                f"({method['piece'] // 2})")
     # The fit check: everything an option needs must be among the things the step before it gives.
     for before, step in (("split", "read"), ("read", "recombine")):
         for need in OPTIONS[step][method[step]]["needs"]:
@@ -304,7 +313,8 @@ def settings(method, model_window, max_tokens, texts):
     wording = lambda name: (CHUNK / "wording" / f"{name}.txt").read_text(encoding="utf-8")
     task = {"own task": "read_own"}.get(method["read"], "read_" + method["read"])
     return {"split": method["split"], "read": method["read"], "recombine": method["recombine"],
-            "piece": method.get("piece"), "overlap": 0, "boundary": None, "shared": method.get("shared", ""),
+            "piece": method.get("piece"), "overlap": method.get("overlap", 0), "boundary": method.get("boundary") or None,
+            "shared": method.get("shared", ""),
             "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS, "retries": method.get("retries", 0),
             "keep": method.get("keep", 0.1),
             "agreement_shown": method.get("agreement", "shown") == "shown",
@@ -385,7 +395,7 @@ def describe(method):
     """The mix in one line, for the intake's messages."""
     return (f"split {method['split']}, read {method['read']}, recombine {method['recombine']}"
             + "".join(f", {name} {method[name]}" for name in needs(method)
-                      if method[name] != "" and (SETTINGS[name]["of"] or method[name] != SETTINGS[name]["default"]))
+                      if method[name] != "" and (name == "piece" or method[name] != SETTINGS[name]["default"] or name == "rounds"))
             + "".join(f", combine {field} = {rule}{'' if value is None else ' ' + str(value)}"
                       for field, (rule, value) in (method.get("combine") or {}).items()))
 

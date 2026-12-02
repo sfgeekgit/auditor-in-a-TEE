@@ -339,6 +339,11 @@ def box_checks():
     check("box: ...and a spent budget still fails the step", run(llm) == {"step": 0, "type": "run_llm", "stage": "input", "status": "error", "result": "Step failed."})
 
 
+def settings_in(step):
+    """The settings a plan step carries: its first line, SETTINGS_TEXT = '<json>'."""
+    return json.loads(eval(step["code"].split("\n", 1)[0].split(" = ", 1)[1]))
+
+
 def made_line(model, coverage, error=None, chat=None):
     """A made-up line of results.jsonl, for the batch totals."""
     return {"case_id": "c", "auditor": f"box:{model}", "repeat": 0, "output": None if error else {}, "raw": None, "error": error,
@@ -365,7 +370,7 @@ def twice(plan_text, data, behave, method):
 check("a folder without chunking.txt has no mix and passes the checks as before",
       chunking.read_method(folder("plain", None)) is None and bi.preflight(folder("plain", None), "small-40k", max_tokens=BUDGET) is None)
 check("a good file gives the mix with every default filled in",
-      chunking.read_method(folder("good", "# a comment\n\n" + MIX)) == {"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000, "retries": 0})
+      chunking.read_method(folder("good", "# a comment\n\n" + MIX)) == {"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000, "overlap": 0, "boundary": "", "retries": 0})
 check("a line that is not name = value is named with its line", says("# c\nsplit = consecutive\npiece 2000\n") == "chunking.txt line 3: expected 'name = value'")
 check("a name that is not a line of the file", (says(MIX + "speed = 9\n") or "").startswith("chunking.txt line 5: speed is not a line of chunking.txt"))
 check("the same name twice", says(MIX + "piece = 3000\n") == "chunking.txt line 5: piece is given twice (first on line 2)")
@@ -428,6 +433,47 @@ check("consecutive: data of exactly piece characters is one piece; one character
       and len(pieces_of(paragraphs(4)[:2000], 2000)) == 1)
 check("empty data gives no piece", pieces_of("", 2000) == [])
 check("the split always ends, also on awkward data", all(pieces_of(d, 2000) is not None for d in ("\n" * 5000, " ", "\n", "x" * 100000, "a\n" * 3000)))
+
+# --- overlap and boundary
+quoted = chunking.read_method(folder("boundary", MIX + 'boundary = "### "\n'))
+bare = chunking.read_method(folder("boundary", MIX + "boundary = ### \n"))
+check("a boundary written in quotes keeps the space at its end; without quotes it does not", quoted["boundary"] == "### " and bare["boundary"] == "###")
+records = "".join(f"### REC-{n:04d}\nfirst paragraph of record {n}. " + "text " * (20 + n % 7 * 15) + "\n\nsecond paragraph of record {n}, after a blank line. " + "more " * 30 + "\n\n" for n in range(1, 40))
+got = pieces_of(records, 2000, boundary="### ")
+check("consecutive with a boundary: every cut falls on a boundary line when one is in the second half of the piece, and the data is unchanged",
+      all(p["text"].startswith("### REC-") for p in got) and "".join(p["text"] for p in got) == records and len(got) > 5
+      and not all(p["text"].startswith("### REC-") for p in pieces_of(records, 2000)))
+sparse = "### A\n" + "x" * 1500 + "\n\nparagraph two " + "y" * 300 + "\n\nparagraph three " + "z" * 900 + "\n### B\nrest\n"
+check("...else on a paragraph start when one is there", pieces_of(sparse, 2000, boundary="### ")[1]["text"].startswith("paragraph three"))
+def noise(length, seed):
+    """Made-up text with no repeats in it, so that where one piece repeats another can be found exactly."""
+    out, x = [], seed
+    for _ in range(length):
+        x = (x * 1103515245 + 12345) % 2 ** 31
+        out.append("abcdefghijklmnopqrstuvwxyz     "[x % 31])
+    return "".join(out)
+
+def repeat_of(before, piece, overlap):
+    """How many characters at the start of `piece` repeat the end of `before` (at most `overlap`)."""
+    return next(k for k in range(min(overlap, len(piece)), -1, -1) if before.endswith(piece[:k]))
+
+OVERLAP_SHAPES = {
+    "paragraphs": "\n\n".join(f"### REC-{n:04d}\n" + "\n".join(noise(90, n * 100 + j) for j in range(4)) for n in range(40)) + "\n",
+    "no blank line at all": "".join(noise(70, n) + "\n" for n in range(300)),
+    "one line longer than a piece": noise(300, 1) + "\n" + noise(9000, 2) + "\n" + noise(300, 3) + "\n",
+}
+for shape, data in OVERLAP_SHAPES.items():
+    got = pieces_of(data, 2000, overlap=500)
+    repeats = [repeat_of(b["text"], p["text"], 500) for b, p in zip(got, got[1:])]
+    check(f"consecutive with an overlap, {shape}: no piece is larger than piece, and every piece holds some text that no earlier piece held",
+          all(len(p["text"]) <= 2000 for p in got) and len(got) > 3 and all(len(p["text"]) > r for p, r in zip(got[1:], repeats))
+          and got[0]["text"] + "".join(p["text"][r:] for p, r in zip(got[1:], repeats)) == data)
+    if shape != "one line longer than a piece":
+        check(f"...{shape}: every piece after the first starts with the last whole lines of the piece before it, up to overlap characters",
+              all(0 < r <= 500 and p["text"][:r].endswith("\n") and b["text"].endswith(p["text"][:r]) for b, p, r in zip(got, got[1:], repeats))
+              and lines_right(data, got))
+check("data of exactly piece characters is one piece, whatever the overlap; one character more makes two",
+      len(pieces_of("a" * 1999 + "\n", 2000, overlap=1000)) == 1 and len(pieces_of("a" * 1999 + "\n" + "b", 2000, overlap=1000)) == 2)
 
 # ======================================================================================
 # The size rule (spec 7)
@@ -1022,6 +1068,19 @@ box(plan_for(fc), bi.case_data(fc, "case_a", shared_method)[1], model)
 check("in a group chat every turn has the shared file too", len(model.prompts("turn")) == 2 and all("MATERIAL THAT EVERY READER IS GIVEN (file 00-policy.md)" in p for p in model.prompts("turn")))
 
 # ======================================================================================
+# Overlap and boundary in the file and in the plan (spec 5.1)
+# ======================================================================================
+check("overlap must be a whole number from 0 to half of piece", says(MIX + "overlap = 1001\n") == "chunking.txt line 5: overlap = 1001 must be a whole number from 0 to half of piece (1000)"
+      and says(MIX + "overlap = 1000\n") is None and says(FILES + "overlap = 10\n", cases={"case_a": CASE}) == "chunking.txt line 4: overlap belongs to split = consecutive, not to split = files"
+      and says(FILES + "boundary = ###\n", cases={"case_a": CASE}) == "chunking.txt line 4: boundary belongs to split = consecutive, not to split = files")
+f = folder("overlap", MIX + 'overlap = 400\nboundary = "### "\n', cases={"case_a": records})
+model = Model()
+reply = box(plan_for(f), records, model)
+check("a plan with overlap and boundary carries both into the box, and the readers hold the overlapping pieces",
+      settings_in(yaml.safe_load(plan_for(f))["steps"][1])["overlap"] == 400 and settings_in(yaml.safe_load(plan_for(f))["steps"][1])["boundary"] == "### "
+      and reply["status"] == "completed" and len(model.prompts("reader")) == len(pieces_of(records, 2000, overlap=400, boundary="### ")))
+
+# ======================================================================================
 # The plan (spec 9.1, 12.5)
 # ======================================================================================
 fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))
@@ -1041,7 +1100,6 @@ check("every Python step compiles; the steps that call the model list ask and na
       all(compile(s["code"], s["title"], "exec") for s in steps[1:])
       and all(s["inputs"] == ["ask"] and s["model"] == "small-40k" and s["max_tokens"] == BUDGET and s["reasoning"] is True for s in steps[2:4])
       and "inputs" not in steps[1] and steps[1].get("model") is None)
-settings_in = lambda step: json.loads(eval(step["code"].split("\n", 1)[0].split(" = ", 1)[1]))
 check("the agreement, the hints and the output instructions are in the plan word for word, with the piece size, the window and the budget",
       all(settings_in(s)["agreement"] == AGREEMENT + "Agreement " + TRICKY + "\n" and settings_in(s)["hints"] == "Hints " + TRICKY + "\n"
           and settings_in(s)["output_instructions"] == INSTRUCTIONS + "Instructions " + TRICKY + "\n"

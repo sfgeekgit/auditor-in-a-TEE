@@ -87,17 +87,34 @@ the largest case make, and the largest number of model calls the run will make.
 ### `consecutive`
 
 - **What it does.** Pieces in the order of the data. The code takes lines until the next line would
-  not fit `piece`, then moves the cut back to the last start of a paragraph (a line after a blank
-  line) in the second half of the piece. If the second half has none, the cut stays where the size
-  put it. The pieces joined together are exactly the data: nothing is dropped, added or changed.
-  Each reader is told its place, for example "source lines 1201 to 1850". A line that is itself
-  longer than a piece is cut into parts.
+  not fit, then moves the cut back to the best place in the second half of the piece: the last
+  line that starts with the `boundary` text, when the folder gives one, or else the last start of
+  a paragraph (a line after a blank line). If the second half has neither, the cut stays where the
+  size put it. Looking only in the second half keeps a piece from becoming very small. With
+  `overlap` at 0 the pieces joined together are exactly the data: nothing is dropped, added or
+  changed. With `overlap` above 0, every piece after the first starts with a repeat of the last
+  whole lines of the piece before it, up to `overlap` characters. Each reader is told its place,
+  for example "source lines 1201 to 1850" (the repeated lines included). A line that is itself
+  longer than the room for fresh text is cut into parts.
 - **What the readers see.** One unbroken stretch of the data each.
 - **What it can lose by construction.** Whatever spans a cut. A record and the record that explains
-  it can land in different pieces, and no reader then sees both. A cut can fall inside a record
-  when the record has blank lines in it.
-- **Settings.** `piece`: the largest size of a piece, in characters. A whole number, at least 2000.
-  Required, with no default, because it decides how many model calls a case costs.
+  it can land in different pieces, and no reader then sees both. Without `boundary`, a cut can
+  fall inside a record when the record has blank lines in it. An overlap keeps together only what
+  lies within `overlap` characters of a cut, and it means two readers report on the same lines.
+- **Settings.**
+  - `piece`: the largest size of a piece, in characters: everything the reader is given as its
+    piece, the overlap included. A whole number, at least 2000. Required, with no default, because
+    it decides how many model calls a case costs.
+  - `overlap`: how many characters of the piece before are repeated at the start of each piece. A
+    whole number from 0 to half of `piece`. Default 0. The room for fresh text is the whole of
+    `piece` in the first piece and `piece` less `overlap` in every later one, so an overlap makes
+    more pieces.
+  - `boundary`: a text that starts a line wherever a new record, document or section begins in
+    the data. Cuts are then placed at such lines where the size allows. Spaces around a value are
+    dropped, so a text that ends in a space is written in double quotes: `boundary = "### "`.
+    Default: none.
+- **One piece.** Data of at most `piece` characters is one piece, whatever the overlap. That is
+  allowed: it gives one reader and one final reader.
 - **How well it works.** Not measured yet.
 
 ### `files`
