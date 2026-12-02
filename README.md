@@ -273,6 +273,14 @@ does not serve them, so those audits cannot run on the production path, and `swe
 `sweep.sh` are deprecated in its favour; `--help` prints usage and the served models; see
 `harness/EXTENDING.md`, "Benchmark intake" and "Entry points and deprecation".
 
+A folder that also holds `chunking.txt` is run as a chunked audit: inside the box the export is cut
+into pieces, each piece is read by its own model call, and a final reader answers from what the
+readers handed forward. The file names one choice each for splitting, reading and recombining; a
+folder without it runs in one pass as before. For test authors: `harness/test-format-documentation.md`
+("How to chunk a test") and `harness/chunking-options.md` (every option, and how to read a run).
+For people changing the harness: `harness/EXTENDING.md`, "Chunked audits". Nothing about how well
+any way of chunking works has been measured yet.
+
 First batches, 2026-11-04, gemma4-31b, one run each, graded by the folder's own grader. Single
 runs at one temperature: observations, not results. Batch directories under `harness/bench/`. The
 last column is the same folders on kimi-k3 three nights later (2026-11-07, four batches at a time).

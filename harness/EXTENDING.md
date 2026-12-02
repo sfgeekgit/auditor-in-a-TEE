@@ -96,9 +96,9 @@ The auditor is `plan.yaml`: three steps, one per stage.
    within the agreed scope? Edit the constitution text to change the scope.
 2. **Query** (LLM): the whole dataset is pasted into one prompt with the question. To audit for
    something else, change this prompt and the question. To audit something larger than one
-   context window, this step has to become several steps (chunk, query each, merge); the
-   executor runs a fixed list of `run_llm` / `run_python` steps, so chunking means generating
-   those steps into the plan or extending the executor (`webapp/dsl_executor.py`).
+   context window, or to read it in pieces for any other reason, see "Chunked audits" under
+   "Benchmark intake": the query step becomes plan code that cuts the data and makes one model
+   call per piece.
 3. **Output filter** (Python): rebuilds the released JSON from the LLM's answer and adds the
    verdict. Change the released fields here, and keep it deterministic.
 
@@ -293,7 +293,8 @@ this file. What follows here is for people who change the harness, and holds the
 | `grader.txt` | the grade command without `--out` | run from her repo root after the audits |
 | `keys/`, `manifest.csv`, `truth.json`, `family.txt`, `prompt.txt` | answer keys and side files | copied along for her grader; the box never sees them |
 | `pointers.txt` (optional) | the parts of this folder that live somewhere else, one line each | each part is copied into the batch copy before the checks; see below |
-| `chunking_hints.txt` (optional) | plain English advice for an audit that reads the data in pieces | a reserved name: nothing reads it yet, it is copied along like any side file |
+| `chunking.txt` (optional) | how the test is chunked: one choice each for split, read and recombine | with it the folder is run as a chunked audit, without it in one pass; see "Chunked audits" below |
+| `chunking_hints.txt` (optional) | plain English advice for an audit that reads the data in pieces | in a chunked audit it goes, word for word, to every reader and the final reader; a one-pass run ignores it |
 
 **Sharing parts between folders (`pointers.txt`).** A folder with neither optional file is a
 complete benchmark and runs as before. A folder may leave a part out and name where it is instead:
@@ -344,16 +345,16 @@ two cases say nothing about a model. Its first run is
 `bench/20261124-161940-hard-pointers-gemma4-31b` (made from a worktree that has since been
 removed, so the absolute paths inside that batch's records lead nowhere; the files are all here).
 
-`chunking_hints.txt` is the place for advice that only matters when the data is read in pieces. It
-is part of the folder format already so that authors can write it, but no code reads it until the
-chunked query exists. Whatever decides the verdict stays in the agreement.
+`chunking_hints.txt` is the place for advice that only matters when the data is read in pieces.
+A chunked audit gives it to every reader and to the final reader; a one-pass run ignores it.
+Whatever decides the verdict stays in the agreement.
 
-How a folder is chunked will be declared in the folder too, in one more optional file (decided
-2026-11-25; its name and form are not settled, and nothing reads it yet). It will hold one choice
-each for splitting, reading and recombining. A folder without it runs in one pass, as today, and
-the same test chunked another way is a second folder that points to the first. Deliberately not
-planned, do not add: a command-line flag that picks or overrides the way of chunking (one setting
-would have two sources), and named methods that bundle the three choices.
+How a folder is chunked is declared in the folder too, in `chunking.txt` (decided 2026-11-25,
+built from 2026-12-02): one choice each for splitting, reading and recombining. A folder without
+it runs in one pass, and the same test chunked another way is a second folder that points to the
+first. The whole of it is under "Chunked audits" below. Deliberately not there, do not add: a
+command-line flag that picks or overrides the way of chunking (one setting would have two
+sources), and named methods that bundle the three choices.
 
 **Where things land.** One *batch directory* per invocation, `bench/<stamp>-<folder>-<model>/`: a
 copy of the whole folder (made first, so the batch records exactly the inputs it used), the fixed
@@ -404,7 +405,9 @@ real schema needs more; do not implement the standard.
 
 **Checks before a live batch:** `python3 bench_intake_check.py` (filter fixtures, preflight on
 every committed schema, her texts verbatim in the filled plan, `pointers.txt`; no box call). Her 39 recorded raw
-replies from the first box run all pass the filter.
+replies from the first box run all pass the filter. After a change to anything about chunking,
+the template or the box, also `/opt/loyalty/venv/bin/python chunking_check.py` (see "Chunked
+audits").
 
 **What the first live batches showed (2026-11-04, gemma4-31b, the folder's own grader each
 time).** Four batches over three folder kinds (loyalty `hard` twice, monitoring `MC-1`, policy
@@ -660,7 +663,194 @@ path is a constant at the top of the file), no change to the box or its venv. He
 say `python`, which this server does not have on PATH, so the intake runs them with its own
 interpreter; everything else in the command is hers. `git pull` in `/opt/loyalty/slbench-pilot`
 before a batch; `benchmark_commit` records what ran. The four oversized folders (`long`,
-`RL-1L` to `RL-3L`) need the chunked query, a separate piece of work.
+`RL-1L` to `RL-3L`) need a chunked audit: a folder that points to one of them and adds a
+`chunking.txt` (next section).
+
+### Chunked audits
+
+A test folder that holds `chunking.txt` is run as a chunked audit: the lab's data is cut into
+pieces inside the box, each piece is read by its own model call, and one answer is made from what
+those readers handed forward. A folder without the file runs in one pass, and the plan the box
+receives for it is, field for field, the plan it received before chunking existed. For people who
+write tests the pages are `test-format-documentation.md` ("How to chunk a test") and
+`chunking-options.md` (every option, and how to read a run). This section is for people who
+change the harness, and holds the reasons. The spec the code was written from is
+`chunking-spec.md`, a snapshot that is not kept up to date; where it and this section differ,
+this section is right.
+
+**This build is the transparent mode. Production must not work this way.** Everything a chunked
+audit produces between the lab's data and the released answer is called its trace: the pieces,
+every reader's report, the final reader's reply before the filter, which calls did not happen and
+why. On this replica the trace leaves the box, because the box returns every step's raw output to
+anyone who asks (`ARCHITECTURE.md`, "Known information leaks"), and the harness uses that: it
+writes one readable trace file per case, records how many pieces were read, and reports the fixed
+reason with which plan code ended a case. That is deliberate (Nick, 2026-12-01: this prototype is
+the transparent mode, errors and everything in between are to be easy to see, on synthetic data).
+It is also the reason only synthetic data may be used here. For private data none of the trace
+may leave the box: the step outputs are closed, no trace file, no coverage and no failure reason
+can then exist, and the two words `ask` gives stay inside the box. Nothing depends on the trace:
+the readers' reports go from step to step inside the box's own memory, and the intake takes the
+answer from the output stage as for every run. With the step outputs hidden the same answer is
+released and recorded, the coverage reads "unknown", and a failed case reads "stage query
+failed" (`chunking_check.py` runs one audit both ways and compares). Do not make any part of the
+audit or the intake depend on the trace.
+
+**The plan of a chunked case.** Still one signed plan and one results line per case, made from the
+one template `plan_bench.yaml`. The scope check and the egress filter are the same text as for a
+one-pass test. The query step, which stands between two marking comment lines in the template, is
+replaced by Python steps that `chunking.py` writes:
+
+```
+data -> Split -> pieces -> Readers -> reports -> Final Reader -> Egress Filter -> released answer
+```
+
+- `Split` (Python, no model): cuts `data1` by the rule the folder chose. Code: `chunk/split.py`.
+- `Readers` (Python, lists `ask`, names the model): one model call per piece, four at a time.
+  Code: `chunk/read.py`.
+- `Final Reader` (Python, lists `ask`, names the model): builds the final reader's prompt from the
+  reports, checks that it fits, makes the one call. Its output is the reply, which the egress
+  filter then checks as it checks a one-pass reply. Code: `chunk/final.py`.
+
+Each step's code is one settings line (`SETTINGS_TEXT`, a JSON text: the mix, the numbers of the
+size rule, the wording, and the author's agreement, hints and output instructions), then the
+shared lines `chunk/common.py`, then the program. So everything is in the plan and signed with
+it: how the data is cut, what each reader is told, the model's window and the budget the size
+rule uses, how many readers run at once. A different mix is a different plan with a different
+hash. The steps hand each other JSON (the pieces; one entry per piece with a status and a
+report); what a model is shown is plain text made from it by `common.py`.
+
+**The one box change** is `ask` (`ARCHITECTURE.md`; `webapp/dsl_executor.py`, `_ask`): a Python
+step that lists `ask` among its `inputs` and names a model may call that model. Why this shape
+and not step types that know about chunking: every new way to read or recombine would then be a
+change to the shared box, a restart, and new fields in two places. With `ask` the box learned one
+general thing, and chunking is plan code: the plan stays the contract, the box knows nothing about
+what is audited, and the other teams on this box are not touched. Considered and rejected: a plan
+with one LLM step per piece (the steps run one after another, one failed reader fails the stage,
+nothing can depend on what was said); plan code calling the provider by itself (it would go around
+the rule that the model comes from the signed plan); one box run per reader with the harness
+carrying the reports between runs (the harness would have to receive every message between
+readers, so the audit could not run once that view is closed).
+
+**Why the final reader is plan code and not an ordinary model step.** The box fills an LLM step's
+prompt by replacing one name after another over the whole text, so a `{data1}` that happens to
+stand in an agreement would be replaced by the whole of the lab's data. Plan code fills each place
+once (`fill` in `common.py`, places written `[[NAME]]`) and never looks again at what it put in.
+Its size can be checked before it is sent. And it makes no call after a failure before it, where
+the box would run an LLM step regardless. No prompt of a chunked audit passes through the box's
+own filling; the scope check does, unchanged.
+
+**The options and the fit check.** `chunking.txt` holds one choice each for `split`, `read` and
+`recombine`, and their settings. The table `OPTIONS` at the top of `chunking.py` says for each
+option what it needs from the step before it and what it gives to the step after it, in four
+words (`pieces`, `in order`, `words`, `answers`). The fit check is one comparison per join:
+everything an option needs must be among the things the step before gives. A mix that cannot run
+is refused before any paid call, naming the line. The check does not judge whether a mix is wise.
+Built so far: `split = consecutive`, `read = findings`, `recombine = final reader`, and the
+setting `piece`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
+table, so they cannot disagree.
+
+**Adding an option:** one entry in `OPTIONS` (and its settings in `SETTINGS`), its code or its
+wording in `chunk/`, a check in `chunking_check.py`, and its entry in `chunking-options.md`.
+Nothing else changes, and no test folder changes. A new kind of thing a step can give is one more
+word in the declarations; the check itself does not change.
+
+**Sizes.** `piece` is in characters: exact, the same for every model, visible in any editor.
+Nothing on this server can count tokens, and a token of the data seen so far is anywhere from 1.6
+to 4 characters. One rule decides whether a prompt may be sent (`fits` in `common.py`, used by the
+harness before the run and by the plan's code inside the box, so there is one definition):
+
+```
+size in bytes (UTF-8) + 200 + max_tokens  <=  the model's window in tokens
+```
+
+A text has, as a rule, no more tokens than bytes, so the rule is never wrong in the dangerous
+direction as far as we know; it is our own rule for admitting a prompt, not a promise that a
+provider accepts the call. Its price: prose is about four bytes a token, so a prompt at the limit
+uses about a quarter of the window. Before the first paid call the intake cuts every case with
+the plan's own split code and builds every reader's prompt in full (`check_sizes`); one that does
+not pass refuses the folder. The final reader's prompt only exists during the run, so the plan's
+code checks it there; if it does not pass, the case ends with a fixed string and no call is paid
+for. Nothing is ever cut to make it fit. How much readers write can only be estimated, so "the
+reports would not fit the final reader on paper" is a warning, not a refusal. Rejected: sizes in
+tokens (a size the code cannot measure is not a setting), a check from a guessed number of
+characters per token (it proves nothing either way), and a default for `piece` (it decides the
+number of model calls, and a default would let a four-line file start a large bill).
+
+**The constants** (top of `chunking.py`, written into the plan): `READERS_AT_ONCE = 4`, because
+OpenRouter sets the worst-case cost of every call in flight against the account's credit and
+twelve calls at once on an expensive model once used it up ("Twelve folders at once", above); so
+one chunked batch loads the shared key about as much as four ordinary batches, a chunked sweep
+keeps up to four calls open on each of seven models, and whether the credit reserve holds for
+that is not known (watch the first chunked sweep, lower the constant if calls are refused; "one
+sweep at a time" stands). `FRAME_TOKENS = 200`, the size rule's allowance for what a provider
+adds around a message. `REPORT_CHARS = 3000`, what the wording asks a reader to write, used only
+for the estimate before a run; if a wording file changes the number of words it asks for, change
+the constant with it.
+
+**A failed reader does not fail the case** (Nick, 2026-12-01; with thirty readers and a reader
+failing one time in twenty, four cases in five would otherwise fail). A reader has failed when
+there is no report from it: the model used its whole budget before answering (`out of budget`),
+the call failed or came back empty (`failed`), or the prompt did not pass the size rule and was
+not sent (`too large`). The code never looks at what a report says: a reader that writes "nothing
+relevant" has done its job. The final reader is shown, in that piece's place, a fixed text saying
+it was not read and must not be counted as clean, and the first line it is shown counts and names
+the pieces not read. The case is then **partial**: answered, graded with the others, and marked
+everywhere (the case's line and `coverage` in `results.jsonl`, the totals in `batch.json`, the
+intake's closing lines, exit status 1, and the same 120-second pause as after a failed case). If
+no reader gave a report, no further call is made and the case fails. A whole case is never run
+again, and `--repeats` is not a retry: each repeat is a whole chunked audit with its own line.
+
+**How a chunked case can end with nothing released.** Plan code ends a case with one of five fixed
+strings, written once in `chunk/common.py`: `INVALID_CHUNKING: no reader returned a report`,
+`... too large for the final reader`, `... the final reader ran out of budget`, `... the final
+reader gave no answer`, `... step failed`. Each starts with `INVALID`, so the stage fails. Every
+chunking program runs inside one `try` and sets the last string on any error, because a Python
+step that throws counts as a success in the box. The intake reports the reason of a failed
+chunked case (`blocked: INVALID_CHUNKING: no reader returned a report`) only when a step output is
+exactly one of the five; anything else reads `blocked: stage query failed`. It never passes on a
+step output as found (the one-pass path passes on the last output when it starts with `INVALID`;
+in a chunked audit that could be a model's reply). So no word that a model wrote, and no text
+from the data, reaches the result of a case.
+
+**The records.** A chunked case's line in `results.jsonl` gets `coverage` (`{"pieces": 30,
+"not_read": {"7": "out of budget"}}`) and `chat` (`null` until the group chat is built); a
+one-pass case gets neither, so its lines are what they were. When the box's reply does not hold
+the readers' output, both are `null`, the coverage is unknown, and the answer stays: an answer is
+never discarded because the coverage is unknown. `batch.json` gets the mix (`chunking`, `null`
+for a one-pass test) and the totals (`partial`, `partial_by_model`, `coverage_unknown`,
+`readers`); a number that is not known is `null`, never zero. Each run's `config.json` has the
+mix too, and `audit/plan.yaml` is the signed plan with all code and wording. The batch folder
+gets `traces/`, one plain text file per case (`<model>-<case>.txt`, with `-r<n>` for repeats):
+what a researcher opens to see what happened in a case. How to read a grade over a batch with
+partial cases is in `chunking-options.md`, "A partial case".
+
+**The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `final.txt` so
+far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
+change of wording can change results, so note each change here with its date. 2026-12-02: first
+wording, as drafted in section 19 of the spec.
+
+**The free checks:** `/opt/loyalty/venv/bin/python chunking_check.py`. It runs the plan's own
+programs with made-up data and a stand-in for the model, the box's `ask` with a stand-in for the
+provider, and the intake's functions on made-up box replies. The service's Python is needed for
+the box checks only (the box imports `openai`); with `python3` the script skips them and says so.
+When the service is running it also asks it to accept one chunked plan, which creates a plan and
+nothing more.
+
+**Deliberately not there, do not add:** a flag for the mix or for any of its settings; named
+methods; a retry of a whole case; any new signal out of the box (`ask` returns a reply or one of
+two fixed words to plan code, and nothing else: no error text, no token counts, no cost); a
+second plan template for chunked audits (it would hold a second copy of the scope check and the
+filter, to be kept the same by hand); showing a model the reports as JSON (harder to read, and
+quotations would arrive with escaped quotes and line breaks); line numbers on every line of a
+piece (it changes how the data looks to the reader); a viewer page for runs (one text file per
+case is enough for the first experiments).
+
+**Limits of this release.** Everything the readers hand forward must fit one final reader; there
+is no combining in rounds. The data of a case is one string held in memory, and the pieces are a
+second copy. `run_audit.sh` stops waiting for a stage after two hours, but the box goes on making
+calls, and they go on being paid for, until the stage ends; reading and the final reader are one
+stage, so a mix whose reading could take longer than that should not be started (the dry run
+prints the number of calls).
 
 ## Entry points and deprecation
 

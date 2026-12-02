@@ -25,6 +25,20 @@
 #   AGREEMENT               the folder's audit_agreement.txt, verbatim, indented to the block
 #   OUTPUT_INSTRUCTIONS     the folder's output_instructions.txt, verbatim, indented to the block
 #   SCHEMA_LITERAL          the folder's schema.json as a Python string literal (repr), one line
+#   ANSWER_STEP             the number of the step whose output the egress filter reads: 1, the query
+#                           step, for a test that runs in one pass
+#   HOW_READ                the sentence of the summary that says how the export is read
+#   DATA1_DESCRIPTION       what the lab's upload is
+#
+# Chunked audits (a folder with chunking.txt; EXTENDING.md, "Chunked audits"). The query step
+# stands between two comment lines that start with ">>> QUERY STEP" and "<<< QUERY STEP". For a
+# chunked test bench_intake.py puts the steps written by chunking.py (Split, Readers, Final
+# Reader) in the place of everything between those two lines, and fills the three places above
+# to match. That text is put in last, after every other place has been filled, so nothing in an
+# author's text is ever filled in. The scope check and the egress filter are the same text for
+# both kinds of test; that is why there is one template and not two. For a test without
+# chunking.txt the filled plan is, field for field, the plan this template gave before chunking
+# existed (chunking_check.py compares it with a saved copy). Keep it so.
 #
 # What is whose:
 #   - The agreement and the output instructions are the benchmark author's, word for word. The
@@ -70,16 +84,15 @@ tldr: >-
 summary: >-
   The lab shares one export of its records; the auditor submits a request to run the
   audit described in the agreement. The TEE first checks that the request stays within
-  the agreed scope. It then reads the whole export with the agreement and the reply
-  instructions, and an output filter releases the reply only if it is one JSON object
+  the agreed scope. {{HOW_READ}},
+  and an output filter releases the reply only if it is one JSON object
   that matches the agreed schema exactly.
 user1_public_key: "faf1d0f27f2f435a98055ccdd71c4d550cd93245630bb4b5598fd11589763a6e"
 user2_public_key: "1521c3b595ece7336e1055eee796d81b3cb4da295da8c710a2870944fec23894"
 
 data1_format:
   description: >-
-    A lab's audit export: markdown records (model registry, datasets, jobs, change requests,
-    reviews, incidents, evaluations, deployments, chat), one bundle per case.
+    {{DATA1_DESCRIPTION}}
   schema_hint: "text"
 
 data2_format:
@@ -132,6 +145,7 @@ steps:
       Your reply: exactly one word, VALID if the request follows every rule, INVALID if it
       breaks one. Nothing else: no reason, no commentary, no echo of the request.
 
+  # >>> QUERY STEP: for a test with chunking.txt, everything from this line to the "<<<" line is replaced
   # step 1 - query: the author's agreement, the export, the author's reply instructions.
   - type: run_llm
     stage: query
@@ -151,7 +165,8 @@ steps:
 
 {{OUTPUT_INSTRUCTIONS}}
 
-  # step 2 - output filter: one JSON object matching the agreed schema, or INVALID_OUTPUT.
+  # <<< QUERY STEP
+  # output filter (step 2; later in a chunked audit): one JSON object matching the agreed schema, or INVALID_OUTPUT.
   - type: run_python
     stage: output
     title: "Egress Filter"
@@ -220,7 +235,7 @@ steps:
 
 
       try:
-          m = re.search(r"\{.*\}", str(step_1_output), re.S)
+          m = re.search(r"\{.*\}", str(step_{{ANSWER_STEP}}_output), re.S)
           if not m:
               result = "INVALID_OUTPUT: no JSON object in reply"
           else:

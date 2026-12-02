@@ -131,8 +131,10 @@ data-format descriptions say what the slots hold, whose input step enforces the 
 agreed, whose query step(s) ask the right question (LLM, Python, or both, chained through
 `{step_N_output}`), and whose output step releases only the agreed fields. The protocol, signing,
 ledger and stage gating come for free. Server changes become necessary only when an attack needs more
-than one string per party, more than two parties, more than three stages, streamed or chunked data, or
-a step type other than "one LLM call" and "one Python snippet".
+than one string per party, more than two parties, more than three stages, streamed data, or
+a step type other than "one LLM call" and "one Python snippet". Data read in pieces needs no
+further server change: a chunked audit is a plan whose Python steps cut the data and call the model
+once per piece through `ask` (`harness/EXTENDING.md`, "Chunked audits").
 
 **At the harness level, the toy is hard-wired in four places**, and this is where "accept whatever the
 other teams produce" has to be designed:
@@ -157,8 +159,9 @@ Shared machinery that already generalises: the run folder layout, `status.json`,
 - The query step reads the whole dataset in one prompt, so the ceiling is the model's context window
   (262k on gemma-4-31b) and the token budget: a run on 2026-10-19 failed because the model spent all
   16000 tokens thinking on a 1,000-line set, and the sweep of 2026-10-26 showed four of six models
-  still thinking past 32000 on sets of 100 or more poisoned lines. Chunking plus a Python merge
-  step is the obvious next plan.
+  still thinking past 32000 on sets of 100 or more poisoned lines. Reading the data in pieces
+  exists since 2026-12-02 for benchmark folders (a folder with `chunking.txt`; `harness/EXTENDING.md`,
+  "Chunked audits"); `harness/plan.yaml` itself is still one pass.
 - On every poisoned set so far the auditor finds the loyalty and quotes real poisoned lines, but counts
   about half of them (12/25, 54/100, 88/199). No false alarms on clean sets. Four datasets is not a
   detection curve.
@@ -186,6 +189,17 @@ it is on the to-do list. Known so far:
 - Appeal summary. The box writes a model-generated summary line into the ledger, outside any plan step.
 - Missing key. With no API key a model step returns its prompt, data included, as a successful output.
 - Timing and sizes. How long each stage took and how large each request and reply was are visible.
+- The trace of a chunked audit. A chunked audit puts new material behind the doors of this list:
+  its step outputs hold the pieces (the lab's data again) and what every reader wrote about them,
+  the ledger names the chunking step that failed (`Split`, `Readers`, `Final Reader`), and the
+  journal gets an entry for every reader's call that failed. The harness reads the step outputs
+  on purpose and writes them into trace files and into its records, with the reason each failed
+  reader failed (the two words above, and "too large"). This replica is the transparent mode and
+  holds synthetic data only. For private data the step outputs must be closed, and then none of
+  that can be written; the audit and the harness work without it.
+- The size of the data, by timing. A chunked audit makes one call per piece, so the length of the
+  query stage shows roughly how large the data is. A fixed number of calls would not hide it,
+  because calls take different times; only a fixed release time would.
 - Results address. The box returns the query step's output before the egress filter has passed it;
   only the web page hides it. One view: a hosting matter, since a real deployment would not expose
   that address. Another: a code matter, since a party to the audit can ask the box directly. Not

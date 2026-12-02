@@ -2,7 +2,7 @@
 
 Create one named folder per test. A test can cover several cases that use the same audit agreement and answer format.
 
-**Status:** The harness supports `pointers.txt` for sharing files between tests. The name `chunking_hints.txt` is reserved for future use. You may include it now, but the harness ignores it until chunking is available. Both files are optional. Existing tests work as they are.
+**Status:** The harness supports `pointers.txt` for sharing files between tests and `chunking.txt` for running a test as a chunked audit (see "How to chunk a test" at the end; it is being built option by option, and that section lists what works today). `chunking_hints.txt` is read for chunked tests. All three files are optional. Existing tests work as they are.
 
 ## What goes in the folder
 
@@ -34,8 +34,59 @@ Each line reads `destination = source`. Use forward slashes on both sides.
 
 The harness copies shared parts into the batch folder under their destination names and keeps `pointers.txt` there as a record of their sources. Use that complete batch copy if your own tool needs all the inputs together. A folder used only to store shared parts can stay out of the list of tests to run.
 
-## Optional guidance for chunking
+## How to chunk a test
 
-Use `chunking_hints.txt` for plain-English advice that will help when the evidence is read in pieces. For example: “An exception may appear in a later thread. Keep the thread ID and effective date with the passage it explains.”
+A test runs in one pass unless its folder holds `chunking.txt`. With that file the harness runs the test as a chunked audit: inside the box the evidence is cut into pieces, a separate reader (one model call) reads each piece, and a final reader, which sees what the readers wrote and not the evidence, gives the answer in your output format. You change nothing else in the folder, and your grader runs as before.
 
-Write hints that apply however the evidence is chunked. How a test is chunked will be declared in the test folder, in one more optional file that is not defined yet. A folder without that file runs in one pass, as today. If a rule changes the verdict, put it in `audit_agreement.txt` so it applies to every run.
+A first example:
+
+```text
+# chunking.txt
+split     = consecutive
+piece     = 100000
+read      = findings
+recombine = final reader
+```
+
+Each line reads `name = value`. Blank lines and lines starting with `#` are ignored. Three lines say how the test is chunked, one choice each:
+
+- `split` — how the evidence is cut into pieces. Today: `consecutive` (pieces in the order of the evidence, cut at the start of a paragraph where the size allows).
+- `read` — what each reader does with its piece. Today: `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces).
+- `recombine` — how one answer is made. Today: `final reader` (one model call answers from the readers' reports).
+
+`piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000.
+
+More options are being added. `python3 bench_intake.py --help` lists the ones that work, and `harness/chunking-options.md` explains each.
+
+Before running, add `--dry-run`. It checks the file and prints how many pieces each case makes and how many model calls the run will make, at no cost. A mistake in `chunking.txt` is named with its line. A piece that is too large for the model with the flags you gave is refused before any paid call.
+
+To try the same test chunked another way, do not edit `chunking.txt` back and forth. Make a second folder that points to everything in the first and has its own `chunking.txt`:
+
+```text
+# pointers.txt of the folder approvals-passages
+bundles                 = ../approvals/bundles
+cases.csv               = ../approvals/cases.csv
+audit_agreement.txt     = ../approvals/audit_agreement.txt
+output_instructions.txt = ../approvals/output_instructions.txt
+schema.json             = ../approvals/schema.json
+grader.txt              = ../approvals/grader.txt
+keys                    = ../approvals/keys
+```
+
+The folder name is what tells the results apart, so pick a name that says how the test is chunked. Nothing about chunking is a command-line flag.
+
+### Advice for the readers: `chunking_hints.txt`
+
+Use `chunking_hints.txt` for plain-English advice that helps when the evidence is read in pieces. For example: “An exception may appear in a later thread. Keep the thread ID and effective date with the passage it explains.” In a chunked test every reader and the final reader are given your hints, word for word. A test without `chunking.txt` ignores the file.
+
+Write hints that apply however the evidence is chunked. If a rule changes the verdict, put it in `audit_agreement.txt` so it applies to every run.
+
+### Reading the results of a chunked test
+
+A reader can fail: the model spends its whole budget thinking, or the call fails. The case is then **partial**. It still gets an answer, the final reader is told which piece was not read, and the batch goes on. A partial answer can be wrong in either direction, because the piece that was not read may hold the violation or the record that excuses it. The harness prints how many cases were partial, `results.jsonl` says for each case how many pieces there were and which were not read (`coverage`), and `batch.json` has the totals. Your grader sees a partial case as an answered case.
+
+To see what happened inside a case, open its trace file. The batch folder has a folder `traces` with one plain text file per case: the pieces, what every reader wrote, and the final reader's reply. The harness prints where these files are when the batch ends.
+
+This works because the test server shows everything that happens inside an audit. That is right for synthetic data and would be wrong for real data; a production auditor would release the answer and nothing else.
+
+A working example is on the server at `/opt/loyalty/bench-dev/hard-pointers-chunked`.

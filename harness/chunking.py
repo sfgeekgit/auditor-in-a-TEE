@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""Chunked audits: everything the harness does about chunking outside the box.
+
+A test folder may hold one more optional file, chunking.txt. It names one choice each for how to
+SPLIT the data into pieces, how the readers READ their pieces, and how the results are RECOMBINED
+into the audit's answer. bench_intake.py runs such a folder as a chunked audit: still one signed
+plan per case, in which the one query step of plan_bench.yaml is replaced by the steps that this
+file writes (Split, Readers, Final Reader). A folder without the file runs in one pass, as before.
+
+This file holds: the table of options and the fit check; the reading of chunking.txt
+(read_method); the size checks made before any paid call (check_sizes); the plan steps
+(audit_steps); and what is read back from the box afterwards for the records (read_trace,
+write_trace, totals). The code that runs inside the box is in chunk/ (see chunk/common.py). The
+design, the reasons and what is deliberately not here: EXTENDING.md, "Chunked audits". The guide
+to the options: chunking-options.md. The spec this was written from: chunking-spec.md.
+
+THIS BUILD IS THE TRANSPARENT MODE. The coverage, the chat summary, the failure reasons and the
+trace files exist only because this replica returns every step's raw output. On private data none
+of them may exist; production must close the step outputs, and then read_trace finds nothing and
+everything else still works (the intake never needs the trace).
+
+Not here, on purpose, do not add: a command-line flag for anything about the mix (one setting
+would have two sources), named methods that bundle the three choices, a default for `piece` (it
+decides how many model calls a case costs), a guess at tokens per character, cutting anything to
+make it fit, and any judgement of whether a mix is wise (the fit check only refuses a mix that
+cannot run).
+"""
+import json, textwrap
+from pathlib import Path
+
+CHUNK = Path(__file__).resolve().parent / "chunk"
+COMMON = (CHUNK / "common.py").read_text(encoding="utf-8")
+common = {}                                  # the functions of chunk/common.py, the same text the box runs
+exec(compile(COMMON, "chunk/common.py", "exec"), common)
+FIXED_STRINGS = common["FIXED_STRINGS"]      # the five ways plan code ends a case; written once, in chunk/common.py
+
+# How many model calls one chunked audit keeps open at once. Why four: OpenRouter sets the worst-case
+# cost of every call in flight against the account's credit, and twelve calls at once on an expensive
+# model once used it up (EXTENDING.md, "Twelve folders at once"). Four at once on one model has been
+# safe. One chunked batch therefore loads the shared key about as much as four ordinary batches.
+READERS_AT_ONCE = 4
+# The size rule's allowance, in tokens, for what a provider adds around a message.
+FRAME_TOKENS = 200
+# What the wording asks the readers to write, in characters. Used only for the estimates printed
+# before a run (and, from the group chat on, for deciding when a chat is full). If a wording file
+# changes the number of words it asks for, change the matching number here.
+REPORT_CHARS = 3000        # about 400 words (read_findings.txt)
+
+# The options. Each says what it needs from the step before it and what it gives to the step after
+# it, in four words: "pieces" (one text per piece), "in order" (the pieces follow the order of the
+# data), "words" (text a reader can read), "answers" (per piece, an answer in the audit's own
+# format). The fit check, the reading of chunking.txt and --help are all made from this table, so
+# they cannot disagree. To add an option: an entry here, its code or wording in chunk/, a check in
+# chunking_check.py, and its entry in chunking-options.md. Nothing else changes.
+OPTIONS = {
+    "split": {
+        "consecutive": {"needs": [], "gives": ["pieces", "in order"],
+                        "says": "pieces in the order of the data, cut at paragraph starts where the size allows"},
+    },
+    "read": {
+        "findings": {"needs": ["pieces"], "gives": ["words"],
+                     "says": "each reader reports what its piece shows, for and against, and its open questions"},
+    },
+    "recombine": {
+        "final reader": {"needs": ["words"], "gives": [],
+                         "says": "one final reader answers the audit from what the readers handed forward"},
+    },
+}
+STEPS = ["split", "read", "recombine"]
+
+# The settings. `of` lists the options a setting belongs to as (step, option). A setting given for a
+# mix that does not use it is an error, not ignored, so that nobody believes it is in effect.
+SETTINGS = {
+    "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
+              "says": "the largest size of a piece, in characters; required, no default"},
+}
+
+
+def needs(method):
+    """The settings this mix uses."""
+    return [name for name, s in SETTINGS.items() if any(method[step] == option for step, option in s["of"])]
+
+
+def read_method(folder):
+    """What the folder's chunking.txt says. None when there is no such file (the test runs in one pass);
+    the mix as a dict with every default filled in when the file is good; else one line naming the problem."""
+    path = Path(folder) / "chunking.txt"
+    if not path.exists():
+        return None
+    values, at = {}, {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, equals, value = (part.strip() for part in line.partition("="))
+        name = " ".join(name.split())
+        where = f"chunking.txt line {number}: "
+        if not (name and equals and value):
+            return where + "expected 'name = value'"
+        if name not in STEPS and name not in SETTINGS:
+            return where + f"{name} is not a line of chunking.txt; the lines are {', '.join(STEPS + list(SETTINGS))}"
+        if name in values:
+            return where + f"{name} is given twice (first on line {at[name]})"
+        values[name], at[name] = value, number
+    for step in STEPS:
+        if step not in values:
+            return f"chunking.txt: no line for {step}"
+        if values[step] not in OPTIONS[step]:
+            return (f"chunking.txt line {at[step]}: {step} = {values[step]} is not an option; "
+                    f"the options are {', '.join(OPTIONS[step])}")
+    method = {step: values[step] for step in STEPS}
+    for name, s in SETTINGS.items():
+        owners = " and ".join(f"{step} = {option}" for step, option in s["of"])
+        if name not in needs(method):
+            if name in values:
+                step = s["of"][0][0]
+                return f"chunking.txt line {at[name]}: {name} belongs to {owners}, not to {step} = {method[step]}"
+            continue
+        if name not in values:
+            if s["default"] is None:
+                step = s["of"][0][0]
+                return f"chunking.txt: no line for {name} ({step} = {method[step]} needs it)"
+            method[name] = s["default"]
+            continue
+        try:
+            method[name] = int(values[name])
+        except ValueError:
+            method[name] = None
+        if method[name] is None or method[name] < s["low"] or (s["high"] is not None and method[name] > s["high"]):
+            limit = f"at least {s['low']}" if s["high"] is None else f"from {s['low']} to {s['high']}"
+            return f"chunking.txt line {at[name]}: {name} = {values[name]} must be a whole number, {limit}"
+    # The fit check: everything an option needs must be among the things the step before it gives.
+    for before, step in (("split", "read"), ("read", "recombine")):
+        for need in OPTIONS[step][method[step]]["needs"]:
+            if need not in OPTIONS[before][method[before]]["gives"]:
+                what = {"pieces": "pieces", "in order": "the pieces in order", "words": "text to read",
+                        "answers": "an answer per piece in the audit's own format"}[need]
+                return (f"chunking.txt line {at[step]}: {step} = {method[step]} needs {what}; "
+                        f"{before} = {method[before]} does not give that")
+    return method
+
+
+def settings(method, model_window, max_tokens, agreement, hints, instructions):
+    """SETTINGS of the plan's programs: the mix, the numbers of the size rule, the wording and the
+    author's texts. All of it goes into the signed plan."""
+    wording = lambda name: (CHUNK / "wording" / f"{name}.txt").read_text(encoding="utf-8")
+    return {**method, "overlap": 0, "boundary": None,
+            "window": model_window, "max_tokens": max_tokens, "frame_tokens": FRAME_TOKENS, "at_once": READERS_AT_ONCE,
+            "agreement": agreement, "hints": hints, "output_instructions": instructions,
+            "wording": {"reader_start": wording("reader_start"), "task": wording(f"read_{method['read']}"),
+                        "final": wording("final")}}
+
+
+def step_code(program, S):
+    """The code of one plan step: the settings line, the shared lines, the program."""
+    return f"SETTINGS_TEXT = {json.dumps(S)!r}\n" + COMMON + "\n" + (CHUNK / program).read_text(encoding="utf-8")
+
+
+def run_step(code, **names):
+    """Run a step's code the way the box runs it, outside the box. Used by the size check and by
+    chunking_check.py (with a stand-in for ask), at no cost."""
+    namespace = {"__builtins__": __builtins__, **names}
+    exec(code, namespace)
+    return namespace["result"]
+
+
+def split_data(S, data):
+    """The pieces the box will make of this data: the Split step, run here."""
+    return json.loads(run_step(step_code("split.py", S), data1=data))
+
+
+def calls_per_case(method, pieces):
+    """The largest number of model calls one audit of a case makes: the scope check, one per piece, the final reader."""
+    return 1 + pieces + 1
+
+
+def check_sizes(method, cases, windows, max_tokens, agreement, hints, instructions):
+    """The size checks before any paid call. `cases` is {case id: the data as it will be uploaded},
+    `windows` is {model: context window in tokens}. Every reader's first prompt is built in full,
+    exactly as the box will build it, and put to the size rule for every model of the run.
+    Returns (one line naming a prompt that does not fit, or None; the numbers the intake prints)."""
+    smallest = min(windows, key=windows.get)
+    S = settings(method, windows[smallest], max_tokens, agreement, hints, instructions)
+    counts = {}
+    for case, data in cases.items():
+        pieces = split_data(S, data)
+        counts[case] = len(pieces)
+        for piece in pieces:
+            prompt = common["reader_prompt"](S, piece, len(pieces))
+            if not common["fits"](S, prompt):
+                size = len(prompt.encode("utf-8", "replace"))
+                return (f"{case}: the prompt of the reader of piece {piece['n']} of {len(pieces)} ({piece['where']}) is "
+                        f"{size} bytes and does not fit {smallest} (window {windows[smallest]} tokens, budget {max_tokens}; "
+                        f"a prompt may have {windows[smallest] - max_tokens - FRAME_TOKENS} bytes). "
+                        f"Use a smaller piece, a smaller --max-tokens or a model with a larger window"), None
+    # On paper: would the reports fit the final reader if every reader wrote as much as the wording asks?
+    most = max(counts.values(), default=0)
+    paper = [{"n": n, "where": "source lines 100000 to 100999", "status": "read", "report": "x" * REPORT_CHARS}
+             for n in range(1, most + 1)]
+    size = len(common["final_prompt"](S, paper).encode("utf-8", "replace"))
+    room = windows[smallest] - max_tokens - FRAME_TOKENS
+    warning = None if size <= room else (
+        "WARNING: if every reader hands forward as much as it is asked to, the final reader cannot hold it "
+        f"(about {size} bytes, room for {room} on {smallest}). Such a case ends with nothing released, "
+        "after its readers have been paid for.")
+    return None, {"pieces_min": min(counts.values(), default=0), "pieces_max": most,
+                  "calls": sum(calls_per_case(method, n) for n in counts.values()), "warning": warning}
+
+
+def describe(method):
+    """The mix in one line, for the intake's messages."""
+    return (f"split {method['split']}, read {method['read']}, recombine {method['recombine']}"
+            + "".join(f", {name} {method[name]}" for name in needs(method)))
+
+
+def how_read(method):
+    """The sentence of the plan's summary that says how the export is read (plan_bench.yaml, HOW_READ)."""
+    return ("It then cuts the export into pieces, gives each piece to a separate reader, and has a final "
+            "reader answer from what the readers hand forward, with the agreement and the reply instructions")
+
+
+def audit_steps(method, model, reasoning, max_tokens, temperature, provider, window, agreement, hints, instructions):
+    """The text of the plan steps that take the place of the query step of plan_bench.yaml, and the
+    number of the step whose output the egress filter must read. Every Python step is compiled
+    before this returns, so a plan with a syntax error can never be sent."""
+    S = settings(method, window, max_tokens, agreement, hints, instructions)
+    asking = (f'    model: "{model}"\n    max_tokens: {max_tokens}\n    reasoning: {reasoning}\n'
+              f"    temperature: {json.dumps(temperature)}\n    provider: {json.dumps(provider)}\n    inputs: [ask]\n")
+    steps = [
+        ("Split", "split.py", "", "Cuts the export into pieces by the signed rule. No model call. Output is held inside the TEE."),
+        ("Readers", "read.py", asking, "Gives each piece to its own reader, one model call per piece, a few at a time. "
+                                       "A reader that fails is recorded as such and does not fail the audit."),
+        ("Final Reader", "final.py", asking, "One model call that sees what the readers handed forward, never the export, "
+                                             "and answers in the agreed JSON format. Output is held inside the TEE until the egress filter passes."),
+    ]
+    text = ""
+    for number, (title, program, model_lines, description) in enumerate(steps, 1):
+        code = step_code(program, S)
+        compile(code, f"step {number} ({title})", "exec")
+        text += (f"  # step {number} - {title.lower()} (chunked audit; the code is harness/chunk/common.py and harness/chunk/{program})\n"
+                 f'  - type: run_python\n    stage: query\n    title: "{title}"\n'
+                 f"    description: >-\n      {description}\n{model_lines}    code: |\n"
+                 + textwrap.indent(code, "      ", lambda line: bool(line.strip())) + "\n")
+    return text, len(steps)
+
+
+def guard(plan_text):
+    """None if this filled plan holds the chunking steps, else one line. The intake stops on it: a folder
+    with chunking.txt must never be run in one pass, even after a later mistake in the code."""
+    import yaml
+    titles = [step.get("title") for step in yaml.safe_load(plan_text)["steps"]]
+    if titles[:3] == ["Request Scope Check", "Split", "Readers"] and titles[-1] == "Egress Filter":
+        return None
+    return "the folder has chunking.txt but the filled plan has no chunking steps; refusing to run it in one pass"
+
+
+def read_trace(results, method):
+    """What the records need from what the box returned for a chunked case: the coverage (how many
+    pieces, and why each piece that was not read was not read), the chat summary, and the fixed string
+    if plan code ended the case. None when the outputs of the query steps are not there or cannot be
+    read: the coverage is then unknown, and nothing else depends on it."""
+    try:
+        outputs = {r["step"]: r["result"] for r in results["stage_results"]["query"]}
+        reports = json.loads(outputs[2])["reports"]
+        coverage = {"pieces": len(reports), "not_read": {str(r["n"]): r["status"] for r in reports if r["status"] != "read"}}
+        return {"coverage": coverage, "chat": None, "outputs": outputs, "reports": reports}
+    except Exception:
+        return None
+
+
+def fixed_reason(results):
+    """The fixed string with which plan code ended a case, if one of the query steps' outputs is exactly
+    one of the five; else None. Nothing else is ever passed on, so a model's words cannot reach a result."""
+    try:
+        outputs = [r.get("result") for r in results["stage_results"]["query"]]
+    except Exception:
+        return None
+    return next((o for o in outputs if o in FIXED_STRINGS), None)
+
+
+def coverage_words(coverage, error=None):
+    """How complete the reading of a case was, for the line the intake prints."""
+    if coverage is None:
+        return "coverage unknown"
+    missing = coverage["not_read"]
+    if not missing:
+        return f"all {coverage['pieces']} pieces read"
+    reasons = sorted(set(missing.values()))
+    words = (f"{len(missing)} of {coverage['pieces']} pieces not read: "
+             + ", ".join(f"{list(missing.values()).count(reason)} {reason}" for reason in reasons))
+    return f"partial ({words})" if error is None else words   # a case that released nothing is failed, not partial
+
+
+def write_trace(path, case, model, method, trace, released, error):
+    """The readable record of one chunked case: what a researcher opens to see what happened in it.
+    TRANSPARENT MODE ONLY: it is made from the step outputs that this replica lets out of the box."""
+    reports, outputs = trace["reports"], trace["outputs"]
+    out = [f"TRACE of a chunked audit (transparent mode: synthetic data only; production must not write this file)",
+           f"case: {case}", f"model: {model}", f"mix: {describe(method)}",
+           f"reading: {coverage_words(trace['coverage'], error)}"]
+    out += [f"  piece {r['n']} not read: {r['status']}" for r in reports if r["status"] != "read"]
+    out.append("ended: " + ("an answer was released" if error is None else error))
+    out += ["", "=" * 78, "THE PIECES (their text is in the run's audit/results.json, in the output of the Split step)", ""]
+    try:
+        sizes = {p["n"]: len(p["text"]) for p in json.loads(outputs[1])}
+    except Exception:
+        sizes = {}
+    out += [f"  piece {r['n']}: {r['where']}, {sizes.get(r['n'], '?')} characters" for r in reports]
+    out += ["", "=" * 78, "WHAT EACH READER HANDED FORWARD", ""]
+    for r in reports:
+        out += [f"--- piece {r['n']} ({r['where']}): {r['status']} ---", (r["report"] or "(no report)").strip("\n"), ""]
+    final = outputs.get(max(outputs))
+    out += ["=" * 78, "THE FINAL READER'S REPLY, before the egress filter", "", str(final).strip("\n"), ""]
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("\n".join(out), encoding="utf-8")
+
+
+def record(run, trace_path, method, line):
+    """After a chunked case: add `coverage` and `chat` to its results line, write its trace file, and
+    return the words the intake prints about the reading. When the box's reply does not hold the outputs
+    of the query steps (as in production), both fields are None, no trace file is written, and the line is
+    otherwise untouched: an answer is never discarded because the coverage is unknown."""
+    try:
+        results = json.loads((Path(run) / "audit" / "results.json").read_text(encoding="utf-8"))
+    except Exception:
+        results = {}
+    trace = read_trace(results, method)
+    line["coverage"] = trace["coverage"] if trace else None
+    line["chat"] = trace["chat"] if trace else None
+    if trace:
+        write_trace(Path(trace_path), line["case_id"], line["auditor"].split(":", 1)[1], method, trace, line["raw"], line["error"])
+    return coverage_words(line["coverage"], line["error"])
+
+
+def totals_words(t):
+    """The closing line of the intake about the readers of a batch."""
+    if t["readers"] is None:
+        return "readers: not known (no case of this batch shows its coverage)"
+    r = t["readers"]
+    return (f"readers: {r['pieces']} pieces, {r['read']} read, {r['out_of_budget']} out of budget, {r['failed']} failed, "
+            f"{r['too_large']} too large to send" + (f"; coverage unknown for {t['coverage_unknown']} answered case(s)" if t["coverage_unknown"] else ""))
+
+
+def totals(lines):
+    """The chunking totals of a batch, from its results lines (batch.json and the intake's closing lines).
+    A number that is not known is None, never zero."""
+    answered = [l for l in lines if l["error"] is None]
+    known = [l["coverage"] for l in lines if l.get("coverage")]
+    partial = [l for l in answered if l.get("coverage") and l["coverage"]["not_read"]]
+    readers = None
+    if known:
+        reasons = [reason for c in known for reason in c["not_read"].values()]
+        pieces = sum(c["pieces"] for c in known)
+        readers = {"pieces": pieces, "read": pieces - len(reasons),
+                   **{key: reasons.count(reason) for key, reason in
+                      (("out_of_budget", "out of budget"), ("failed", "failed"), ("too_large", "too large"))}}
+    by_model = {}
+    for l in partial:
+        by_model[l["auditor"].split(":", 1)[1]] = by_model.get(l["auditor"].split(":", 1)[1], 0) + 1
+    return {"partial": len(partial), "partial_by_model": by_model,
+            "coverage_unknown": sum(1 for l in answered if not l.get("coverage")), "readers": readers, "chats": None}
+
+
+def help_text():
+    """The part of bench_intake.py --help about chunking, printed from the table."""
+    rows = []
+    for step in STEPS:
+        rows.append(f"  {step}:")
+        rows += [f"    {name:<14}{option['says']}" for name, option in OPTIONS[step].items()]
+    rows.append("  settings:")
+    rows += [f"    {name:<14}{s['says']}" for name, s in SETTINGS.items()]
+    return "\n".join(rows)

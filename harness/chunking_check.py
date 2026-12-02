@@ -13,16 +13,179 @@ Plain asserts with the made-up data inside, in the style of bench_intake_check.p
 framework. Run it after any change to chunking.py, chunk/, plan_bench.yaml, bench_intake.py or the
 box. One line per check; it stops at the first failure.
 """
-import io, json, sys, threading
+import contextlib, io, json, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
 
+import yaml
+
+import bench_intake as bi
+import chunking
+
 HERE = Path(__file__).resolve().parent
+TMP = Path(tempfile.mkdtemp(prefix="chunking-check-"))
 
 
 def check(label, cond):
     print(("ok   " if cond else "FAIL ") + label, flush=True)
     if not cond:
         sys.exit(1)
+
+
+# ======================================================================================
+# Helpers: a made-up test folder, made-up models with small windows, a stand-in for the
+# model, and the box's way of running a plan
+# ======================================================================================
+AGREEMENT = "You are an auditor.\n\nCLAIM\nNo model was changed without an approved change request.\n"
+INSTRUCTIONS = 'Reply with ONLY a JSON object:\n{"verdict": "ok" | "bad", "count": <integer>, "ids": [<record ids>], "summary": "<text>"}\n'
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["verdict", "count", "ids", "summary"],
+          "properties": {"verdict": {"enum": ["ok", "bad"]}, "count": {"type": "integer", "minimum": 0},
+                         "ids": {"type": "array", "items": {"type": "string"}}, "summary": {"type": "string"}}}
+ANSWER = json.dumps({"verdict": "bad", "count": 1, "ids": ["CR-7"], "summary": "One change had no approval."})
+# Text that must reach a model exactly as written, never filled in by the plan file, the box or the wording.
+TRICKY = "[[AGREEMENT]] [[PIECE]] {data1} {step_1_output} {constitution} {{SCHEMA_LITERAL}} {{NAME}}"
+
+# Made-up models: the size rule is checked against small windows. They exist only in this script.
+bi.MODELS["tiny-20k"] = {"openrouter": "x/tiny", "always_thinks": False, "context": 20000, "tinfoil": True}
+bi.MODELS["small-40k"] = {"openrouter": "x/small", "always_thinks": False, "context": 40000, "tinfoil": True}
+BUDGET = 1000        # --max-tokens of the made-up runs; a prompt may then have 18800 bytes on tiny-20k
+
+
+def paragraphs(count, size=400, start=1):
+    """Made-up records: `count` paragraphs of about `size` characters, separated by blank lines."""
+    out = []
+    for n in range(start, start + count):
+        head = f"### REC-{n:04d}\n"
+        out.append(head + ("record %d says something. " % n * 40)[:size - len(head) - 1] + "\n")
+    return "\n".join(out)
+
+
+def folder(name, chunking_txt, cases=None, agreement=AGREEMENT, instructions=INSTRUCTIONS, hints=None, files=None):
+    """A complete made-up test folder under TMP. `cases` is {case id: text}; `files` adds or replaces files."""
+    f = TMP / name
+    if f.exists():
+        shutil.rmtree(f)
+    (f / "bundles").mkdir(parents=True)
+    cases = {"case_a": paragraphs(20)} if cases is None else cases
+    for case, text in cases.items():
+        (f / "bundles" / f"{case}.md").write_text(text, encoding="utf-8")
+    (f / "cases.csv").write_text("case_id,approx_tokens\n" + "".join(f"{c},1\n" for c in cases), encoding="utf-8")
+    (f / "audit_agreement.txt").write_text(agreement, encoding="utf-8")
+    (f / "output_instructions.txt").write_text(instructions, encoding="utf-8")
+    (f / "schema.json").write_text(json.dumps(SCHEMA), encoding="utf-8")
+    (f / "grader.txt").write_text("python -m nothing\n", encoding="utf-8")
+    if chunking_txt is not None:
+        (f / "chunking.txt").write_text(chunking_txt, encoding="utf-8")
+    if hints is not None:
+        (f / "chunking_hints.txt").write_text(hints, encoding="utf-8")
+    for name, text in (files or {}).items():
+        (f / name).parent.mkdir(parents=True, exist_ok=True)
+        (f / name).write_text(text, encoding="utf-8")
+    return f
+
+
+MIX = "split = consecutive\npiece = 2000\nread = findings\nrecombine = final reader\n"
+
+
+def says(chunking_txt, model="small-40k", **kw):
+    """What the intake's checks say about a folder with this chunking.txt (None when all is well)."""
+    return bi.preflight(folder("says", chunking_txt, **kw), model, max_tokens=BUDGET)
+
+
+def plan_for(f, model="small-40k"):
+    """The plan the intake fills for a folder, as text."""
+    err, method, hints, numbers = bi.chunking_of(f, model, BUDGET)
+    assert err is None, err
+    return bi.fill_plan((HERE / "plan_bench.yaml").read_text(encoding="utf-8"), "check", model,
+                        (f / "audit_agreement.txt").read_text(encoding="utf-8"),
+                        (f / "output_instructions.txt").read_text(encoding="utf-8"),
+                        (f / "schema.json").read_text(encoding="utf-8"), max_tokens=BUDGET, method=method, hints=hints)
+
+
+class Model:
+    """Stand-in for the box's ask. `behave(kind, n, prompt)` gives the reply, or ("", "budget") / ("", "failed");
+    kind is "reader", "turn" or "final", n the number of the piece (None for the final reader).
+    Every prompt is kept, with how many calls were open at once."""
+    def __init__(self, behave=None):
+        self.behave = behave or (lambda kind, n, prompt: ANSWER if kind == "final" else f"Report of piece {n}: nothing unusual.")
+        self.calls, self.open, self.most_open, self.lock = [], 0, 0, threading.Lock()
+
+    def __call__(self, prompt):
+        with self.lock:
+            self.open += 1
+            self.most_open = max(self.most_open, self.open)
+        try:
+            if "HOW THE RECORDS WERE READ" in prompt:
+                kind, n = "final", None
+            else:
+                kind = "turn" if "\nYOUR TURN\n" in prompt else "reader"
+                n = int(re.search(r"You are the reader of piece (\d+) of", prompt).group(1))
+            reply = self.behave(kind, n, prompt)
+            with self.lock:
+                self.calls.append((kind, n, prompt))
+            return reply if isinstance(reply, tuple) else (reply, "")
+        finally:
+            with self.lock:
+                self.open -= 1
+
+    def prompts(self, kind, n=None):
+        return [p for k, m, p in self.calls if k == kind and (n is None or m == n)]
+
+
+def box(plan_text, data, model, only_output=False):
+    """Run a filled plan the way the box does: every step of a stage, the same rule for a failed stage,
+    a later stage refused after a failed one. Returns what GET /plan/{id}/results returns. With
+    only_output the reply holds the output stage alone, as a production box would give it."""
+    plan = yaml.safe_load(plan_text)
+    outputs, stage_results, stage_status = {}, {}, {}
+    for stage in ("input", "query", "output"):
+        if "failed" in stage_status.values():
+            stage_results[stage], stage_status[stage] = None, "pending"
+            continue
+        results = []
+        for i, step in enumerate(plan["steps"]):
+            if step["stage"] != stage:
+                continue
+            if step["type"] == "run_llm":
+                out = "VALID"                                  # the scope check; not what is tested here
+            else:
+                names = {"data1": data, "data2": "the request", "__builtins__": __builtins__, **outputs}
+                if "ask" in (step.get("inputs") or []):
+                    names["ask"] = model
+                try:
+                    exec(step["code"], names)
+                    out = str(names.get("result", ""))
+                except Exception:
+                    out = "Script execution failed."
+            outputs[f"step_{i}_output"] = out
+            results.append({"step": i, "type": step["type"], "stage": stage, "status": "success", "result": out})
+        stage_results[stage] = results
+        stage_status[stage] = "failed" if any(r["result"].strip().upper().startswith("INVALID") for r in results) else "passed"
+    status = "completed" if set(stage_status.values()) == {"passed"} else "blocked"
+    if only_output:
+        stage_results = {**stage_results, "input": [], "query": []}
+    return {"status": status, "stage_status": stage_status, "stage_results": stage_results,
+            "results": [r for stage in ("input", "query", "output") for r in (stage_results[stage] or [])]}
+
+
+def step_output(reply, title, plan_text):
+    """The output of the step with this title in a box reply."""
+    number = [s["title"] for s in yaml.safe_load(plan_text)["steps"]].index(title)
+    return next(r["result"] for r in reply["results"] if r["step"] == number)
+
+
+def intake_reads(reply, method, name):
+    """What the intake's own functions make of a box reply: (the results line, the words printed, the trace file or None)."""
+    run = TMP / "runs" / name
+    (run / "audit").mkdir(parents=True, exist_ok=True)
+    (run / "audit" / "results.json").write_text(json.dumps(reply), encoding="utf-8")
+    raw, error = bi.read_box_result(run, chunked=True)
+    line = {"case_id": "case_a", "auditor": "box:small-40k", "repeat": 0, "output": json.loads(raw) if error is None else None,
+            "raw": raw, "error": error, "run": name}
+    trace = TMP / "traces" / f"{name}.txt"
+    if trace.exists():
+        trace.unlink()
+    words = chunking.record(run, trace, method, line)
+    return line, words, (trace.read_text(encoding="utf-8") if trace.exists() else None)
 
 
 # ======================================================================================
@@ -170,5 +333,324 @@ def box_checks():
     check("box: ...and a spent budget still fails the step", run(llm) == {"step": 0, "type": "run_llm", "stage": "input", "status": "error", "result": "Step failed."})
 
 
+# ======================================================================================
+# The file chunking.txt (spec 5.1, 5.2, 6.5)
+# ======================================================================================
+check("a folder without chunking.txt has no mix and passes the checks as before",
+      chunking.read_method(folder("plain", None)) is None and bi.preflight(folder("plain", None), "small-40k", max_tokens=BUDGET) is None)
+check("a good file gives the mix with every default filled in",
+      chunking.read_method(folder("good", "# a comment\n\n" + MIX)) == {"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000})
+check("a line that is not name = value is named with its line", says("# c\nsplit = consecutive\npiece 2000\n") == "chunking.txt line 3: expected 'name = value'")
+check("a name that is not a line of the file", (says(MIX + "speed = 9\n") or "").startswith("chunking.txt line 5: speed is not a line of chunking.txt"))
+check("the same name twice", says(MIX + "piece = 3000\n") == "chunking.txt line 5: piece is given twice (first on line 2)")
+check("a required line is missing", says("split = consecutive\npiece = 2000\nrecombine = final reader\n") == "chunking.txt: no line for read")
+check("piece is required and has no default", says("split = consecutive\nread = findings\nrecombine = final reader\n")
+      == "chunking.txt: no line for piece (split = consecutive needs it)")
+check("a word that is not an option, with the options", (says(MIX.replace("consecutive", "random")) or "").startswith(
+      "chunking.txt line 1: split = random is not an option; the options are consecutive"))
+check("a value of the wrong kind", says(MIX.replace("2000", "big")) == "chunking.txt line 2: piece = big must be a whole number, at least 2000")
+check("a value outside its range", says(MIX.replace("2000", "1999")) == "chunking.txt line 2: piece = 1999 must be a whole number, at least 2000")
+with contextlib.redirect_stdout(io.StringIO()) as said:
+    code = bi.run_set([str(folder("set-good", MIX)), str(folder("set-bad", MIX.replace("findings", "guesses"))), str(folder("set-plain", None))],
+                      "small-40k", dry_run=True, max_tokens=BUDGET)
+check("in a set of folders, the one with a mistake in chunking.txt is skipped and named, and the others pass",
+      "SKIPPED set-bad: chunking.txt line 3: read = guesses is not an option" in said.getvalue()
+      and "2 of 3 folders passed the checks" in said.getvalue() and code == 1)
+check("the dry run of a chunked folder prints the mix, the pieces and the model calls",
+      "CHUNKED: split consecutive, read findings, recombine final reader, piece 2000; 5 to 5 pieces a case; at most 7 model calls" in said.getvalue())
+
+# ======================================================================================
+# The split (spec 6.2)
+# ======================================================================================
+def pieces_of(data, piece, overlap=0, boundary=None):
+    return chunking.split_data({"split": "consecutive", "piece": piece, "overlap": overlap, "boundary": boundary}, data)
+
+def lines_right(data, pieces):
+    """Each piece's text is exactly the source lines its `where` names (for a split without long lines)."""
+    lines = data.split("\n")
+    lines = [l + "\n" for l in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
+    for p in pieces:
+        first, last = map(int, re.fullmatch(r"source lines (\d+) to (\d+)", p["where"]).groups())
+        if "".join(lines[first - 1:last]) != p["text"]:
+            return False
+    return True
+
+SHAPES = {
+    "paragraphs": paragraphs(30),
+    "no blank line at all": "".join(f"line {n} of a log without paragraphs\n" for n in range(600)),
+    "no newline at the end": paragraphs(12).rstrip("\n"),
+    "one line longer than a piece": paragraphs(3) + "\n" + "x" * 7000 + "\n\n" + paragraphs(3, start=4),
+    "a script of several bytes a character": "\n\n".join("\u8a18\u9332%d " % n + "\u691c\u67fb" * 150 for n in range(20)) + "\n",
+    "windows line ends": paragraphs(12).replace("\n", "\r\n"),
+}
+for shape, data in SHAPES.items():
+    got = pieces_of(data, 2000)
+    check(f"consecutive, {shape}: the pieces joined equal the data, none is larger than piece, numbered from 1",
+          "".join(p["text"] for p in got) == data and all(len(p["text"]) <= 2000 for p in got)
+          and [p["n"] for p in got] == list(range(1, len(got) + 1)) and len(got) > 1)
+check("consecutive: the line numbers given for each piece are right", all(lines_right(SHAPES[k], pieces_of(SHAPES[k], 2000))
+      for k in ("paragraphs", "no blank line at all", "no newline at the end", "a script of several bytes a character")))
+check("consecutive: a cut falls on a paragraph start when one is in the second half of the piece",
+      all(p["text"].startswith("### REC-") for p in pieces_of(SHAPES["paragraphs"], 2000)))
+check("consecutive: without any blank line the cut stays where the size put it",
+      all(len(p["text"]) > 2000 - 40 for p in pieces_of(SHAPES["no blank line at all"], 2000)[:-1]))
+long_line = pieces_of(SHAPES["one line longer than a piece"], 2000)
+check("consecutive: a line longer than a piece is cut into parts, each named by its one source line",
+      sum(p["text"].count("x") for p in long_line) == 7000 and any(re.fullmatch(r"source lines (\d+) to \1", p["where"]) for p in long_line))
+check("consecutive: data of exactly piece characters is one piece; one character more makes two",
+      len(pieces_of("a" * 1999 + "\n", 2000)) == 1 and len(pieces_of("a" * 1999 + "\n" + "b", 2000)) == 2
+      and len(pieces_of(paragraphs(4)[:2000], 2000)) == 1)
+check("empty data gives no piece", pieces_of("", 2000) == [])
+check("the split always ends, also on awkward data", all(pieces_of(d, 2000) is not None for d in ("\n" * 5000, " ", "\n", "x" * 100000, "a\n" * 3000)))
+
+# ======================================================================================
+# The size rule (spec 7)
+# ======================================================================================
+S = chunking.settings({"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000}, 20000, BUDGET, AGREEMENT, "", INSTRUCTIONS)
+check("the size rule counts bytes: a thousand characters of three bytes each count as three thousand",
+      chunking.common["fits"]({**S, "window": 3000 + chunking.FRAME_TOKENS + BUDGET}, "\u8a18" * 1000)
+      and not chunking.common["fits"]({**S, "window": 3000 + chunking.FRAME_TOKENS + BUDGET - 1}, "\u8a18" * 1000))
+big = "split = consecutive\npiece = 19000\nread = findings\nrecombine = final reader\n"
+refused = says(big, model="tiny-20k", cases={"case_a": paragraphs(10), "case_b": paragraphs(100)}) or ""
+check("a reader's prompt that does not fit refuses the folder, naming the case, the piece and the model",
+      refused.startswith("case_b: the prompt of the reader of piece 1 of 3 (source lines 1 to ") and "does not fit tiny-20k" in refused)
+check("...the same folder passes on a model with a larger window", says(big, model="small-40k", cases={"case_b": paragraphs(100)}) is None)
+bi.SWEEP_MODELS[:] = ["small-40k", "tiny-20k"]
+check("with sweep, the model that cannot take the prompt is named", "does not fit tiny-20k" in (says(big, model=bi.SWEEP, cases={"case_b": paragraphs(100)}) or ""))
+bi.SWEEP_MODELS[:] = [m for m in bi.MODELS if bi.MODELS[m]["tinfoil"] and m not in ("tiny-20k", "small-40k")]
+many = folder("many", MIX, cases={"case_a": paragraphs(20), "case_b": paragraphs(40)})
+err, method, hints, numbers = bi.chunking_of(many, "small-40k", BUDGET)
+check("a mix that passes gives the numbers the dry run prints, and the pieces are what split.py makes",
+      err is None and numbers["pieces_min"] == len(pieces_of(paragraphs(20), 2000)) and numbers["pieces_max"] == len(pieces_of(paragraphs(40), 2000))
+      and numbers["calls"] == numbers["pieces_min"] + numbers["pieces_max"] + 4 and numbers["warning"] is None)
+err, method, hints, numbers = bi.chunking_of(many, "tiny-20k", BUDGET)
+check("a mix that fits only if readers write less than asked gives the warning and is not refused",
+      err is None and numbers["warning"].startswith("WARNING: if every reader hands forward as much as it is asked to, the final reader cannot hold it"))
+
+# ======================================================================================
+# The readers and the final reader, run from the filled plan (spec 6.3, 7.4, 9.3, 9.6, 10)
+# ======================================================================================
+f = folder("run", MIX, cases={"case_a": paragraphs(45)})         # 45 paragraphs of 400 characters: 9 pieces
+plan = plan_for(f)
+data = (f / "bundles" / "case_a.md").read_text()
+count = len(pieces_of(data, 2000))
+
+def slow_first(kind, n, prompt):
+    time.sleep(0.15 if n == 1 else 0.01)                         # piece 1 finishes last
+    return ANSWER if kind == "final" else f"Report of piece {n}."
+model = Model(slow_first)
+reply = box(plan, data, model)
+reports = json.loads(step_output(reply, "Readers", plan))["reports"]
+check("the reports come out in the order of the pieces, whatever order the calls finish in",
+      [r["n"] for r in reports] == list(range(1, count + 1)) and all(r["report"] == f"Report of piece {r['n']}." for r in reports)
+      and [n for k, n, p in model.calls][0] != 1)
+check("never more than READERS_AT_ONCE calls are open at once, and that many are used", model.most_open == chunking.READERS_AT_ONCE == 4)
+check("one call per piece and one for the final reader; the answer is released through the egress filter",
+      len(model.prompts("reader")) == count and len(model.prompts("final")) == 1 and reply["status"] == "completed"
+      and json.loads(reply["stage_results"]["output"][-1]["result"]) == json.loads(ANSWER))
+check("each reader is told which piece it holds and where it sits, and holds exactly that piece",
+      all(f"piece {p['n']} of\n{count} ({p['where']})" in model.prompts("reader", p["n"])[0]
+          and f"YOUR PIECE OF THE RECORDS\n\n{p['text']}\n\nEND OF YOUR PIECE" in model.prompts("reader", p["n"])[0] for p in pieces_of(data, 2000)))
+check("the final reader is shown the agreement, every report and the output instructions, and not the data",
+      AGREEMENT.rstrip() in model.prompts("final")[0] and INSTRUCTIONS.rstrip() in model.prompts("final")[0]
+      and all(f"=== REPORT {n} of {count} (" in model.prompts("final")[0] and f"Report of piece {n}." in model.prompts("final")[0] for n in range(1, count + 1))
+      and "record 3 says something" not in model.prompts("final")[0] and f"{count} pieces. {count} were read." in model.prompts("final")[0])
+
+def some_fail(kind, n, prompt):
+    if kind == "final":
+        return ANSWER
+    return {2: ("", "budget"), 4: ("", "failed"), 5: ("", ""), 6: "Nothing relevant in this piece."}.get(n, f"Report of piece {n}.")
+model = Model(some_fail)
+reply = box(plan, data, model)
+reports = {r["n"]: r for r in json.loads(step_output(reply, "Readers", plan))["reports"]}
+check("the word budget gives an entry with no report and the status out of budget",
+      (reports[2]["status"], reports[2]["report"]) == ("out of budget", None))
+check("the word failed, and an empty reply, give the status failed", reports[4]["status"] == reports[5]["status"] == "failed")
+check("a reply that says nothing was found counts as a report", (reports[6]["status"], reports[6]["report"]) == ("read", "Nothing relevant in this piece."))
+final = model.prompts("final")[0]
+check("the final reader is told which pieces were not read, in the first line and in their place",
+      f"{count} pieces. {count - 3} were read. Not read: piece 2, piece 4, piece 5." in final
+      and final.count("NOT READ. The reader of this piece failed. Nothing is known about this part\nof the records.") == 3
+      and reply["status"] == "completed")
+line, words, trace = intake_reads(reply, method, "partial")
+check("the case is partial: the answer stays, and the line says which pieces were not read and why",
+      line["error"] is None and line["output"] == json.loads(ANSWER)
+      and line["coverage"] == {"pieces": count, "not_read": {"2": "out of budget", "4": "failed", "5": "failed"}} and line["chat"] is None
+      and words == f"partial (3 of {count} pieces not read: 2 failed, 1 out of budget)")
+check("the trace file holds the summary, the pieces, every report with its status, and the final reader's reply",
+      all(text in trace for text in ("case: case_a", "mix: split consecutive, read findings, recombine final reader, piece 2000",
+                                     "piece 2 not read: out of budget", "--- piece 6 (", "Nothing relevant in this piece.",
+                                     "THE FINAL READER'S REPLY", ANSWER, "ended: an answer was released")))
+
+def all_fail(kind, n, prompt):
+    return ("", "budget") if n % 2 else ("", "failed")
+model = Model(all_fail)
+reply = box(plan, data, model)
+reports = json.loads(step_output(reply, "Readers", plan))["reports"]
+check("every call failed, for two different reasons: the Readers output still holds an entry for every piece, each with its own status",
+      [r["status"] for r in reports] == ["out of budget" if n % 2 else "failed" for n in range(1, count + 1)])
+check("...the Final Reader step then makes no call and gives the fixed string",
+      model.prompts("final") == [] and step_output(reply, "Final Reader", plan) == "INVALID_CHUNKING: no reader returned a report"
+      and reply["status"] == "blocked" and reply["stage_status"]["output"] == "pending")
+line, words, trace = intake_reads(reply, method, "all-failed")
+check("...and the case reads blocked, with that fixed reason, and its trace has each reader's reason",
+      line["error"] == "blocked: INVALID_CHUNKING: no reader returned a report" and line["output"] is None
+      and "piece 1 not read: out of budget" in trace and "piece 2 not read: failed" in trace)
+
+broken = plan.replace("result = json.dumps(split(json.loads(SETTINGS_TEXT), data1))", "result = json.dumps(split(json.loads(SETTINGS_TEXT), data_one))")
+model = Model()
+reply = box(broken, data, model)
+check("a chunking step that cannot do its work sets the fixed string, and the steps after it make no call",
+      step_output(reply, "Split", plan) == step_output(reply, "Readers", plan) == step_output(reply, "Final Reader", plan)
+      == "INVALID_CHUNKING: step failed" and model.calls == [])
+names = {"SETTINGS_TEXT": "{}", "step_1_output": "Script execution failed.", "step_2_output": "Script execution failed.", "ask": model}
+check("when the output of the step before is 'Script execution failed.', the result is the fixed string and no call is made",
+      chunking.run_step(chunking.step_code("read.py", S), **{**names, "SETTINGS_TEXT": json.dumps(S)}) == "INVALID_CHUNKING: step failed"
+      and chunking.run_step(chunking.step_code("final.py", S), **{**names, "SETTINGS_TEXT": json.dumps(S)}) == "INVALID_CHUNKING: step failed"
+      and model.calls == [])
+
+for word, fixed in ((("", "budget"), "INVALID_CHUNKING: the final reader ran out of budget"),
+                    (("", "failed"), "INVALID_CHUNKING: the final reader gave no answer"),
+                    (("  ", ""), "INVALID_CHUNKING: the final reader gave no answer")):
+    reply = box(plan, data, Model(lambda kind, n, prompt: word if kind == "final" else "A report."))
+    line, words, trace = intake_reads(reply, method, "final-failed")
+    check(f"the final reader's call gives {word!r}: the case ends with '{fixed}'",
+          step_output(reply, "Final Reader", plan) == fixed and line["error"] == "blocked: " + fixed and line["coverage"]["not_read"] == {})
+
+reply = box(plan, data, Model(lambda kind, n, prompt: "INVALID, says the model: here is some of the data" if kind == "final" else "A report."))
+line, words, trace = intake_reads(reply, method, "model-says-invalid")
+check("a final reply that happens to start with INVALID fails the stage, and the case reads 'stage query failed', never the model's words",
+      reply["status"] == "blocked" and line["error"] == "blocked: stage query failed")
+
+# Inside the box (7.4): reports far longer than asked, which together do not fit the final reader.
+tiny_plan = plan_for(f, "tiny-20k")
+model = Model(lambda kind, n, prompt: ANSWER if kind == "final" else "A very long report. " * 150)   # 9 reports of 3000 characters
+reply = box(tiny_plan, data, model)
+line, words, trace = intake_reads(reply, method, "too-large")
+check("reports that together do not fit the final reader end the case with the fixed string, and no final call is made",
+      step_output(reply, "Final Reader", tiny_plan) == "INVALID_CHUNKING: too large for the final reader" and model.prompts("final") == []
+      and line["error"] == "blocked: INVALID_CHUNKING: too large for the final reader" and "A very long report." in trace)
+
+# ======================================================================================
+# The prompts and the plan file: text reaches the model exactly as written (spec 9.2, 12.3)
+# ======================================================================================
+tricky_data = paragraphs(4) + "\nA record that holds " + TRICKY + "\n\n" + paragraphs(4, start=5)
+f = folder("tricky", MIX, cases={"case_a": tricky_data}, agreement=AGREEMENT + "Agreement " + TRICKY + "\n",
+           instructions=INSTRUCTIONS + "Instructions " + TRICKY + "\n", hints="Hints " + TRICKY + "\n")
+tricky_plan = plan_for(f)
+model = Model(lambda kind, n, prompt: ANSWER if kind == "final" else f"Report {n} " + TRICKY)
+reply = box(tricky_plan, tricky_data, model)
+readers, final = model.prompts("reader"), model.prompts("final")[0]
+check("an agreement, hints and a piece that hold [[PIECE]], {data1}, {step_1_output}, {{SCHEMA_LITERAL}} reach every reader as written",
+      all(p.startswith(AGREEMENT + "Agreement " + TRICKY + "\n") and "Hints " + TRICKY in p for p in readers)
+      and sum("A record that holds " + TRICKY + "\n" in p for p in readers) == 1
+      and "".join(re.search(r"YOUR PIECE OF THE RECORDS\n\n(.*)\n\nEND OF YOUR PIECE", p, re.S).group(1) for p in sorted(readers, key=lambda p: int(re.search(r"piece (\d+) of", p).group(1)))) == tricky_data)
+check("...and the agreement, the hints, the reports and the output instructions reach the final reader as written",
+      final.startswith(AGREEMENT + "Agreement " + TRICKY + "\n") and "Hints " + TRICKY in final and "Report 2 " + TRICKY in final
+      and final.endswith(INSTRUCTIONS + "Instructions " + TRICKY + "\n") and "A record that holds" not in final and reply["status"] == "completed")
+check("without a hints file no prompt has the advice heading", all("ADVICE FROM THE AUTHOR" not in p for k, n, p in Model().calls)
+      and "ADVICE FROM THE AUTHOR" not in chunking.common["reader_prompt"](S, {"n": 1, "where": "w", "text": "t"}, 1))
+
+# ======================================================================================
+# The plan (spec 9.1, 12.5)
+# ======================================================================================
+fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))
+template = (HERE / "plan_bench.yaml").read_text(encoding="utf-8")
+same = [yaml.safe_load(bi.fill_plan(template, c["args"]["name"], c["args"]["model"], fixture["agreement"], fixture["output_instructions"],
+                                    fixture["schema"], **{k: v for k, v in c["args"].items() if k not in ("name", "model")})) == c["plan"]
+        for c in fixture["plans"]]
+check("without chunking.txt the filled plan equals, in every field, the plan the intake filled before chunking existed", same == [True, True])
+steps = yaml.safe_load(tricky_plan)["steps"]
+check("a chunked plan parses and has the steps in order: scope check, Split, Readers, Final Reader, egress filter",
+      [s["title"] for s in steps] == ["Request Scope Check", "Split", "Readers", "Final Reader", "Egress Filter"]
+      and [s["stage"] for s in steps] == ["input", "query", "query", "query", "output"])
+check("the scope check is still the ordinary model step, and the filter reads the final reader's step",
+      steps[0]["type"] == "run_llm" and steps[0] == yaml.safe_load(bi.fill_plan(template, "check", "small-40k", "a", "b", "{}"))["steps"][0]
+      and "str(step_3_output)" in steps[4]["code"])
+check("every Python step compiles; the steps that call the model list ask and name the model with the run's settings; Split does not",
+      all(compile(s["code"], s["title"], "exec") for s in steps[1:])
+      and all(s["inputs"] == ["ask"] and s["model"] == "small-40k" and s["max_tokens"] == BUDGET and s["reasoning"] is True for s in steps[2:4])
+      and "inputs" not in steps[1] and steps[1].get("model") is None)
+settings_in = lambda step: json.loads(eval(step["code"].split("\n", 1)[0].split(" = ", 1)[1]))
+check("the agreement, the hints and the output instructions are in the plan word for word, with the piece size, the window and the budget",
+      all(settings_in(s)["agreement"] == AGREEMENT + "Agreement " + TRICKY + "\n" and settings_in(s)["hints"] == "Hints " + TRICKY + "\n"
+          and settings_in(s)["output_instructions"] == INSTRUCTIONS + "Instructions " + TRICKY + "\n"
+          and (settings_in(s)["piece"], settings_in(s)["window"], settings_in(s)["max_tokens"], settings_in(s)["at_once"]) == (2000, 40000, BUDGET, 4)
+          for s in steps[1:4]))
+check("the plan's summary says the export is cut into pieces and answered by a final reader",
+      "cuts the export into pieces" in yaml.safe_load(tricky_plan)["summary"] and "final reader" in yaml.safe_load(tricky_plan)["summary"])
+check("a one-pass plan handed to the guard of a chunked folder stops the intake; a chunked plan passes",
+      "refusing to run it in one pass" in chunking.guard(bi.fill_plan(template, "check", "small-40k", "a", "b", "{}")) and chunking.guard(tricky_plan) is None)
+
+# ======================================================================================
+# The view on and off (spec 10.3, 11.4): the same audit, with and without the step outputs
+# ======================================================================================
+def twice(plan_text, data, behave, method):
+    """The audit run twice from start to finish: (model, line, words, trace) with every output visible, then with only the output stage."""
+    seen = []
+    for name, only_output in (("view-on", False), ("view-off", True)):
+        model = Model(behave)
+        seen.append((model, *intake_reads(box(plan_text, data, model, only_output=only_output), method, name)))
+    return seen
+
+(on_model, on_line, on_words, on_trace), (off_model, off_line, off_words, off_trace) = twice(plan, data, some_fail, method)
+check("view on and off: the model was sent the same prompts both times", sorted(on_model.calls) == sorted(off_model.calls))
+check("...the line for the grader holds the same output and raw both times",
+      (on_line["output"], on_line["raw"], on_line["error"]) == (off_line["output"], off_line["raw"], off_line["error"]) and on_line["output"] is not None)
+check("...with every output visible the coverage is filled and the trace file is written", on_line["coverage"]["pieces"] == count and on_trace)
+check("...with only the output stage visible the coverage and chat are null, no trace file is written, and the case is not failed",
+      off_line["coverage"] is None and off_line["chat"] is None and off_trace is None and off_line["error"] is None and off_words == "coverage unknown")
+reply = box(plan, data, Model(some_fail))
+reply["stage_results"]["query"][1]["result"] = "this is not what the Readers step gives"
+line, words, trace = intake_reads(reply, method, "unreadable")
+check("a readers' output that is there but cannot be read gives coverage null and the words coverage unknown, and the answer stays",
+      line["coverage"] is None and words == "coverage unknown" and line["output"] == json.loads(ANSWER))
+hidden = box(plan, data, Model(all_fail), only_output=True)
+check("a failed chunked case whose outputs are hidden reads 'stage query failed'", intake_reads(hidden, method, "hidden-failed")[0]["error"] == "blocked: stage query failed")
+
+# ======================================================================================
+# The records (spec 10.3)
+# ======================================================================================
+def made_line(model, coverage, error=None, chat=None):
+    return {"case_id": "c", "auditor": f"box:{model}", "repeat": 0, "output": None if error else {}, "raw": None, "error": error,
+            "coverage": coverage, "chat": chat}
+batch = [made_line("m1", {"pieces": 10, "not_read": {}}),
+         made_line("m1", {"pieces": 10, "not_read": {"3": "out of budget", "4": "too large"}}),
+         made_line("m2", {"pieces": 10, "not_read": {"1": "failed"}}),
+         made_line("m2", {"pieces": 4, "not_read": {"1": "failed", "2": "failed", "3": "out of budget", "4": "failed"}}, error="blocked: INVALID_CHUNKING: no reader returned a report"),
+         made_line("m2", None)]
+t = chunking.totals(batch)
+check("the counters of batch.json add up over complete, partial and failed cases, and count a piece that was too large apart from a failed call",
+      t["partial"] == 2 and t["partial_by_model"] == {"m1": 1, "m2": 1}
+      and t["readers"] == {"pieces": 34, "read": 27, "out_of_budget": 2, "failed": 4, "too_large": 1})
+check("a case of unknown coverage is left out of the counters and counted under coverage_unknown", t["coverage_unknown"] == 1)
+t = chunking.totals([made_line("m1", None), made_line("m1", None, error="blocked: stage query failed")])
+check("with no case of known coverage the counters are null, not zero", t["readers"] is None and t["coverage_unknown"] == 1 and t["partial"] == 0)
+
+# ======================================================================================
+# The running service accepts a chunked plan (creates a plan and nothing more; costs nothing)
+# ======================================================================================
+def service_accepts(plan_text):
+    cli = Path("/opt/loyalty/venv/bin/auditor")
+    try:
+        urllib.request.urlopen("http://localhost:8080/health", timeout=3)
+    except Exception:
+        return None
+    if not cli.exists():
+        return None
+    work = TMP / "create"
+    work.mkdir(exist_ok=True)
+    (work / "plan.yaml").write_text(plan_text.replace('name: "check"', 'name: "chunking_check.py: a plan made to see that the box accepts it, not an audit"', 1), encoding="utf-8")
+    done = subprocess.run([str(cli), "plan", "create", "plan.yaml"], cwd=work, capture_output=True, text=True,
+                          env={"AUDITOR_TEE_URL": "http://localhost:8080", "PATH": "/usr/bin:/bin", "HOME": str(work)})
+    return done.returncode == 0 and (work / ".auditor" / "state.json").exists()
+
+accepted = service_accepts(plan_for(f, "gemma4-31b"))     # the same tricky folder, on a model the real box serves
+if accepted is None:
+    print("SKIPPED: the running service was not asked to accept a chunked plan (no service or no CLI here)")
+else:
+    check("the filled chunked plan is accepted by `auditor plan create` against the running service", accepted)
+
 box_checks()
+shutil.rmtree(TMP)
 print("all checks passed")
