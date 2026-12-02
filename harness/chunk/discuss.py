@@ -52,13 +52,14 @@ try:
             turns = []
             prompts = [turn_prompt(S, pieces[n], len(reports), reports, rounds) for n in asking]
             for n, (reply, status, tries) in zip(asking, call_all(S, ask, prompts)):
+                again = {"tries": tries} if tries > 1 else {}       # how many times the call was made, when more than once
                 if status == "ok" and re.sub(r"[^A-Za-z]", "", reply).upper() == "NOTHING":
-                    turns.append({"n": n, "status": "nothing", "said": None})
+                    turns.append({"n": n, "status": "nothing", "said": None, **again})
                     state[n] = "quiet"
                 elif status == "ok":
-                    turns.append({"n": n, "status": "said", "said": reply})
+                    turns.append({"n": n, "status": "said", "said": reply, **again})
                 else:
-                    turns.append({"n": n, "status": status, "said": None})
+                    turns.append({"n": n, "status": status, "said": None, **again})
                     if status == "too large":
                         state[n] = "out"
             rounds.append(turns)

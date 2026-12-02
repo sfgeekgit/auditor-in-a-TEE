@@ -752,7 +752,8 @@ Built so far: `split = consecutive` and `split = files` (a case handed over alre
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
 `read = answer`; `recombine = final reader`, `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
-by fixed rules, the `combine <field>` lines); and the setting `piece`. The fit check refuses
+by fixed rules, the `combine <field>` lines); the setting `piece`; and `retries`, which belongs to
+every mix. The fit check refuses
 `rule` after any way to read but `answer`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
 
@@ -806,8 +807,9 @@ it was not read and must not be counted as clean, and the first line it is shown
 the pieces not read. The case is then **partial**: answered, graded with the others, and marked
 everywhere (the case's line and `coverage` in `results.jsonl`, the totals in `batch.json`, the
 intake's closing lines, exit status 1, and the same 120-second pause as after a failed case). If
-no reader gave a report, no further call is made and the case fails. A whole case is never run
-again, and `--repeats` is not a retry: each repeat is a whole chunked audit with its own line.
+no reader gave a report, no further call is made and the case fails. A call is made again only
+if the folder's `retries` line says so. A whole case is never run again, and `--repeats` is not a
+retry: each repeat is a whole chunked audit with its own line.
 
 **How a chunked case can end with nothing released.** Plan code ends a case with one of five fixed
 strings, written once in `chunk/common.py`: `INVALID_CHUNKING: no reader returned a report`,
@@ -861,6 +863,19 @@ Rejected: a marker line between pieces inside the one data file (awkward for the
 marker can turn up in the data), and cutting a file that is too large (the author asked for
 exactly these pieces; changing them quietly would test something the author did not write, so
 the folder is refused, naming the case, the file and the model).
+
+**A second try for a failed call** (`retries`, 0 to 3, default 0). With it, a model call made by
+plan code that failed or ran out of budget is made again, up to that many more times (`call` in
+`common.py`, so it holds for every reader, every turn of a chat and the final reader; not for the
+scope check, which is the box's own step). A prompt that was too large is never tried. An entry
+of the `Readers` or `Discussion` output says how many times its call was made whenever that is
+more than once (`tries`), and the trace file shows it. Why it exists: with many readers to a
+case, one failed call makes the case partial, and a reader can still spend its whole budget
+thinking on a small piece. Why it is a line of `chunking.txt` and not a flag: it is part of how
+the audit runs and is signed with it. Why this does not contradict "no retry" in the intake: the
+intake's rule is that a results line is one audit of one case and a failed case is never run
+again; that stands. A retry inside an audit is part of that one audit, declared in the plan, and
+visible in its record. `--repeats` is still not a retry.
 
 **The group chat** (`recombine = discussion`; required for the first release, Nick 2026-12-01).
 Nick's meaning of the word: reader B can hear a new finding from reader A, look at its own piece

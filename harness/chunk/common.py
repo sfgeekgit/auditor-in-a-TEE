@@ -112,13 +112,16 @@ def answer_of(reply, schema):
 
 def call(S, ask, prompt):
     """One model call through the box's ask. Returns (reply or None, status, tries); the status is
-    "ok", "out of budget", "failed" or "too large" (the prompt did not pass the size rule, no call made)."""
+    "ok", "out of budget", "failed" or "too large" (the prompt did not pass the size rule, no call made).
+    A call that failed or ran out of budget is made again only as often as the folder's `retries` line
+    allows, which is not at all unless the folder says so. A prompt that is too large is not tried again."""
     if not fits(S, prompt):
         return None, "too large", 0
-    reply, word = ask(prompt)
-    if not word and reply and reply.strip():
-        return reply, "ok", 1
-    return None, "out of budget" if word == "budget" else "failed", 1
+    for tries in range(1, S["retries"] + 2):
+        reply, word = ask(prompt)
+        if not word and reply and reply.strip():
+            return reply, "ok", tries
+    return None, "out of budget" if word == "budget" else "failed", tries
 
 
 def call_all(S, ask, prompts):

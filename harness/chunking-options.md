@@ -301,6 +301,22 @@ This is the group chat. Before the final reader, the readers talk.
 - **Settings.** The `combine <field>` lines.
 - **How well it works.** Not measured yet.
 
+## A setting for every mix: `retries`
+
+`retries` says how many more times a model call is made when it failed or ran out of budget: a
+whole number from 0 to 3, default 0. It applies to every model call the plan's code makes: every
+reader, every turn of a chat, and the final reader. The scope check is not tried again.
+
+- With many readers to a case, a single failed call makes the case partial. A second try is what
+  keeps most cases from being partial.
+- A prompt that was too large is not tried again; no call is made for it at all.
+- The trace says how many times a call was made, whenever that is more than once.
+- It is a line of `chunking.txt` and not a flag, because it is part of how the audit runs and is
+  signed with it.
+- A retry is not a repeat. `--repeats` runs the whole audit of a case again and gives each run its
+  own line in the results. A whole case is never run again because it failed.
+- The dry run's number of model calls counts every try that could be made.
+
 ## Which options fit together
 
 Each option says what it needs from the step before it. Before any paid call the harness checks
@@ -465,4 +481,4 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
   whose reading could last longer than two hours should not be started; the number of calls that
   the dry run prints is there to judge that. With four readers at a time, a hundred pieces at two
   minutes a call is about fifty minutes.
-- One model for everything, no retry of a failed call, and no option that is not on this page.
+- One model for everything, and no option that is not on this page.

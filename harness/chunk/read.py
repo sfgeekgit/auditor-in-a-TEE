@@ -15,7 +15,8 @@ try:
     S = json.loads(SETTINGS_TEXT)
     pieces = json.loads(step_1_output)     # not JSON when the Split step failed: then this step fails too, with no call
     replies = call_all(S, ask, [reader_prompt(S, piece, len(pieces)) for piece in pieces])
-    reports = [{"n": piece["n"], "where": piece["where"], "status": "read" if status == "ok" else status, "report": reply}
+    reports = [{"n": piece["n"], "where": piece["where"], "status": "read" if status == "ok" else status, "report": reply,
+                **({"tries": tries} if tries > 1 else {})}       # how many times the call was made, when more than once
                for piece, (reply, status, tries) in zip(pieces, replies)]
     if S["recombine"] == "rule":
         for r in reports:

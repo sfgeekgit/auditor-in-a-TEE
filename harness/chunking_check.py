@@ -365,7 +365,7 @@ def twice(plan_text, data, behave, method):
 check("a folder without chunking.txt has no mix and passes the checks as before",
       chunking.read_method(folder("plain", None)) is None and bi.preflight(folder("plain", None), "small-40k", max_tokens=BUDGET) is None)
 check("a good file gives the mix with every default filled in",
-      chunking.read_method(folder("good", "# a comment\n\n" + MIX)) == {"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000})
+      chunking.read_method(folder("good", "# a comment\n\n" + MIX)) == {"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000, "retries": 0})
 check("a line that is not name = value is named with its line", says("# c\nsplit = consecutive\npiece 2000\n") == "chunking.txt line 3: expected 'name = value'")
 check("a name that is not a line of the file", (says(MIX + "speed = 9\n") or "").startswith("chunking.txt line 5: speed is not a line of chunking.txt"))
 check("the same name twice", says(MIX + "piece = 3000\n") == "chunking.txt line 5: piece is given twice (first on line 2)")
@@ -913,6 +913,42 @@ t = chunking.totals([{**made_line("m1", {"pieces": 3, "not_read": {}}), "chat": 
 check("the batch totals count the chats, how each ended, and the rounds and messages in all",
       t["chats"] == {"chats": 3, "quiet": 1, "limit": 1, "full": 1, "rounds": 15, "messages": 38}
       and "chats: 3; 1 went quiet, 1 reached the limit, 1 were full; 15 rounds and 38 messages in all" in chunking.totals_words(t))
+
+# ======================================================================================
+# A second try for a failed call (spec 5.1, 10.2: retries)
+# ======================================================================================
+f = folder("retries", MIX + "retries = 1\n", cases={"case_a": paragraphs(20)})
+err, retry_method, texts, numbers = bi.chunking_of(f, "small-40k", BUDGET)
+retry_plan = plan_for(f)
+asked = {}
+def flaky(kind, n, prompt):
+    asked[(kind, n)] = asked.get((kind, n), 0) + 1
+    if kind == "final":
+        return ANSWER if asked[(kind, n)] > 1 else ("", "budget")
+    if n == 2:
+        return f"Report of piece {n}." if asked[(kind, n)] > 1 else ("", "failed")     # fails once, then answers
+    if n == 3:
+        return ("", "budget")                                                            # fails every time
+    return f"Report of piece {n}."
+model = Model(flaky)
+reply = box(retry_plan, (f / "bundles" / "case_a.md").read_text(), model)
+reports = {r["n"]: r for r in json.loads(step_output(reply, "Readers", retry_plan))["reports"]}
+check("retries = 1: a call that fails once and then answers is made twice and gives its report, and its entry says two tries",
+      asked[("reader", 2)] == 2 and (reports[2]["status"], reports[2]["report"], reports[2]["tries"]) == ("read", "Report of piece 2.", 2))
+check("...a call that fails twice is not made a third time", asked[("reader", 3)] == 2 and (reports[3]["status"], reports[3]["tries"]) == ("out of budget", 2))
+check("...a call that answers at once is made once, and its entry says nothing about tries", asked[("reader", 1)] == 1 and "tries" not in reports[1])
+check("...the final reader's call is tried again too, and the case completes", asked[("final", None)] == 2 and reply["status"] == "completed")
+check("...the dry run counts the second tries, and the trace says how many times a call was made",
+      numbers["calls"] == 1 + (5 + 1) * 2 and "piece 3 not read: out of budget, the call was made 2 times" in intake_reads(reply, retry_method, "retries")[2])
+counting = Model()
+check("a prompt that is too large is not tried again: no call is made for it at all",
+      chunking.common["call"]({**S, "retries": 3}, counting, "x" * 30000) == (None, "too large", 0) and counting.calls == [])
+asked.clear()
+model = Model(flaky)
+box(plan, data, model)
+check("with no retries line no call is made twice", max(asked.values()) == 1)
+check("retries must be a whole number from 0 to 3, and belongs to every mix",
+      says(MIX + "retries = 4\n") == "chunking.txt line 5: retries = 4 must be a whole number, from 0 to 3" and says(RULE + "retries = 2\n") is None)
 
 # ======================================================================================
 # The plan (spec 9.1, 12.5)

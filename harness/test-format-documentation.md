@@ -74,6 +74,8 @@ Each line reads `name = value`. Blank lines and lines starting with `#` are igno
 
 `piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000. With `split = files` there is no `piece` line: your files are the pieces.
 
+One more line works with every mix: `retries = 1` (up to 3). A model call that failed, or in which the model used its whole budget before answering, is then made again that many more times. Without the line no call is made twice.
+
 With `read = own task`, put your task in a file `reader_task.txt` in the folder. Each reader gets the audit agreement, a note saying which piece it holds, your hints if you wrote any, its piece, and then your task, word for word. The harness never changes your text. If the readers should know only what your task tells them, add the line `agreement = hidden`: the readers are then not shown the audit agreement. The final reader always is. A task is not a hint: the task is the readers' instruction, and hints are advice that goes to every model call on top of it.
 
 More options are being added. `python3 bench_intake.py --help` lists the ones that work, and `harness/chunking-options.md` explains each.

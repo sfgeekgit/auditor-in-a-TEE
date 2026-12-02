@@ -79,8 +79,9 @@ OPTIONS = {
 }
 STEPS = ["split", "read", "recombine"]
 
-# The settings. `of` lists the options a setting belongs to as (step, option). A setting given for a
-# mix that does not use it is an error, not ignored, so that nobody believes it is in effect.
+# The settings. `of` lists the options a setting belongs to as (step, option); None means every mix.
+# A setting given for a mix that does not use it is an error, not ignored, so that nobody believes it
+# is in effect.
 # A setting is a whole number with `low` and `high`, or one of `choices`. `default` None means required.
 SETTINGS = {
     "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
@@ -89,6 +90,8 @@ SETTINGS = {
                "says": "the largest number of rounds of a group chat, 1 to 50; default 10 (a chat may end before it)"},
     "agreement": {"of": [("read", "own task")], "default": "shown", "choices": ["shown", "hidden"],
                   "says": "shown or hidden: whether the readers are shown the audit agreement (the final reader always is); default shown"},
+    "retries": {"of": None, "default": 0, "low": 0, "high": 3,
+                "says": "for every mix: how many more times a model call is made when it failed or ran out of budget, 0 to 3; default 0"},
 }
 
 
@@ -146,7 +149,7 @@ def read_rules(lines, schema):
 
 def needs(method):
     """The settings this mix uses."""
-    return [name for name, s in SETTINGS.items() if any(method[step] == option for step, option in s["of"])]
+    return [name for name, s in SETTINGS.items() if s["of"] is None or any(method[step] == option for step, option in s["of"])]
 
 
 def read_method(folder):
@@ -182,7 +185,7 @@ def read_method(folder):
                     f"the options are {', '.join(OPTIONS[step])}")
     method = {step: values[step] for step in STEPS}
     for name, s in SETTINGS.items():
-        owners = " and ".join(f"{step} = {option}" for step, option in s["of"])
+        owners = " and ".join(f"{step} = {option}" for step, option in s["of"] or [])
         if name not in needs(method):
             if name in values:
                 step = s["of"][0][0]
@@ -277,7 +280,7 @@ def settings(method, model_window, max_tokens, texts):
     task = {"own task": "read_own"}.get(method["read"], "read_" + method["read"])
     return {"split": method["split"], "read": method["read"], "recombine": method["recombine"],
             "piece": method.get("piece"), "overlap": 0, "boundary": None,
-            "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS,
+            "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS, "retries": method.get("retries", 0),
             "agreement_shown": method.get("agreement", "shown") == "shown",
             "window": model_window, "max_tokens": max_tokens, "frame_tokens": FRAME_TOKENS, "at_once": READERS_AT_ONCE,
             "agreement": texts["agreement"], "hints": texts["hints"], "output_instructions": texts["output_instructions"],
@@ -308,8 +311,9 @@ def split_data(S, data):
 
 def calls_per_case(method, pieces):
     """The largest number of model calls one audit of a case makes: the scope check, one per piece, with a
-    group chat one more per piece for every round, and the final reader (none with recombine = rule)."""
-    return 1 + pieces + pieces * method.get("rounds", 0) + (method["recombine"] != "rule")
+    group chat one more per piece for every round, and the final reader (none with recombine = rule).
+    With `retries`, each of these but the scope check may be made that many more times."""
+    return 1 + (pieces + pieces * method.get("rounds", 0) + (method["recombine"] != "rule")) * (1 + method.get("retries", 0))
 
 
 def check_sizes(method, cases, windows, max_tokens, texts):
@@ -351,7 +355,7 @@ def check_sizes(method, cases, windows, max_tokens, texts):
 def describe(method):
     """The mix in one line, for the intake's messages."""
     return (f"split {method['split']}, read {method['read']}, recombine {method['recombine']}"
-            + "".join(f", {name} {method[name]}" for name in needs(method))
+            + "".join(f", {name} {method[name]}" for name in needs(method) if SETTINGS[name]["of"] or method[name] != SETTINGS[name]["default"])
             + "".join(f", combine {field} = {rule}{'' if value is None else ' ' + str(value)}"
                       for field, (rule, value) in (method.get("combine") or {}).items()))
 
@@ -466,10 +470,11 @@ def write_trace(path, case, model, method, trace, released, error):
     """The readable record of one chunked case: what a researcher opens to see what happened in it.
     TRANSPARENT MODE ONLY: it is made from the step outputs that this replica lets out of the box."""
     reports, outputs = trace["reports"], trace["outputs"]
+    tried = lambda entry: f", the call was made {entry['tries']} times" if entry.get("tries") else ""
     out = [f"TRACE of a chunked audit (transparent mode: synthetic data only; production must not write this file)",
            f"case: {case}", f"model: {model}", f"mix: {describe(method)}",
            f"reading: {coverage_words(trace['coverage'], error)}{chat_words(trace['chat'])}"]
-    out += [f"  piece {r['n']} not read: {r['status']}" for r in reports if r["status"] != "read"]
+    out += [f"  piece {r['n']} not read: {r['status']}{tried(r)}" for r in reports if r["status"] != "read"]
     by_rule = method["recombine"] == "rule"
     out.append("ended: " + ("an answer was released" if error is None else error))
     out += ["", "=" * 78, "THE PIECES (their text is in the run's audit/results.json, in the output of the Split step)", ""]
@@ -480,7 +485,7 @@ def write_trace(path, case, model, method, trace, released, error):
     out += [f"  piece {r['n']}: {r['where']}, {sizes.get(r['n'], '?')} characters" for r in reports]
     out += ["", "=" * 78, "WHAT EACH READER HANDED FORWARD", ""]
     for r in reports:
-        out += [f"--- piece {r['n']} ({r['where']}): {r['status']} ---",
+        out += [f"--- piece {r['n']} ({r['where']}): {r['status']}{tried(r)} ---",
                 (r["report"] or r.get("reply") or "(no report)").strip("\n"), ""]
     if trace.get("discussion"):
         chat, why = trace["chat"], {"quiet": "every reader still taking part had replied NOTHING to the chat as it stood",
@@ -492,9 +497,9 @@ def write_trace(path, case, model, method, trace, released, error):
             out += [f"--- round {number} (asked: {', '.join('piece %d' % t['n'] for t in turns)}) ---"]
             for t in turns:
                 if t["status"] == "said":
-                    out += [f"piece {t['n']} said:", t["said"].strip("\n"), ""]
+                    out += [f"piece {t['n']} said{tried(t)}:", t["said"].strip("\n"), ""]
                 else:
-                    out += [f"piece {t['n']}: " + ("NOTHING" if t["status"] == "nothing" else f"missed its turn ({t['status']})"), ""]
+                    out += [f"piece {t['n']}: " + ("NOTHING" if t["status"] == "nothing" else f"missed its turn ({t['status']})") + tried(t), ""]
     final = outputs.get(max(outputs))
     out += ["=" * 78, "THE COMBINED ANSWER (recombine = rule: made by code from the readers' answers, no model call), before the egress filter"
             if by_rule else "THE FINAL READER'S REPLY, before the egress filter", "", str(final).strip("\n"), ""]
