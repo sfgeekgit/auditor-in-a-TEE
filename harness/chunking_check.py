@@ -412,7 +412,7 @@ check("the split always ends, also on awkward data", all(pieces_of(d, 2000) is n
 # ======================================================================================
 # The size rule (spec 7)
 # ======================================================================================
-TEXTS = {"agreement": AGREEMENT, "output_instructions": INSTRUCTIONS, "hints": "", "task": ""}
+TEXTS = {"agreement": AGREEMENT, "output_instructions": INSTRUCTIONS, "hints": "", "task": "", "schema": json.dumps(SCHEMA)}
 S = chunking.settings({"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000}, 20000, BUDGET, TEXTS)
 check("the size rule counts bytes: a thousand characters of three bytes each count as three thousand",
       chunking.common["fits"]({**S, "window": 3000 + chunking.FRAME_TOKENS + BUDGET}, "\u8a18" * 1000)
@@ -634,6 +634,98 @@ check("a file too large for the model refuses the folder, naming the case, the f
       and "A file is never cut" in too_big)
 
 # ======================================================================================
+# Answers combined by rule (spec 5.8)
+# ======================================================================================
+RULE = ("split = consecutive\npiece = 2000\nread = answer\nrecombine = rule\n"
+        "combine verdict = any bad\ncombine count = sum\ncombine ids = join\ncombine summary = join\n")
+f = folder("rule", RULE)
+err, rule_method, texts, numbers = bi.chunking_of(f, "small-40k", BUDGET)
+check("recombine = rule: the mix holds a rule for every field, in the order of the schema, and no final reader is counted",
+      err is None and rule_method["combine"] == {"verdict": ["any", "bad"], "count": ["sum", None], "ids": ["join", None], "summary": ["join", None]}
+      and numbers["calls"] == 1 + 5 and numbers["warning"] is None)
+rule_plan = plan_for(f)
+piece_answer = lambda n: json.dumps({"verdict": "bad" if n == 3 else "ok", "count": n, "ids": [f"CR-{n}"], "summary": f"Piece {n}."})
+def rule_readers(kind, n, prompt):
+    return {2: "I could not find a JSON answer for you.", 4: '{"verdict": "maybe", "count": 1, "ids": [], "summary": "s"}'}.get(n, "Here it is:\n" + piece_answer(n))
+model = Model(rule_readers)
+reply = box(rule_plan, (f / "bundles" / "case_a.md").read_text(), model)
+steps = yaml.safe_load(rule_plan)["steps"]
+check("...its plan has a Combine step and no Final Reader, the filter reads the Combine step, and only the readers call the model",
+      [st["title"] for st in steps] == ["Request Scope Check", "Split", "Readers", "Combine", "Egress Filter"] and "inputs" not in steps[3]
+      and "str(step_3_output)" in steps[4]["code"] and len(model.prompts("reader")) == 5 and model.prompts("final") == [] and chunking.guard(rule_plan) is None)
+check("...each reader is shown the output instructions and asked to answer for its piece alone",
+      all(p.endswith("were all of the records. A final reader will be given the answers of all the\nreaders.\n\n" + INSTRUCTIONS) for p in model.prompts("reader")))
+reports = {r["n"]: r for r in json.loads(step_output(reply, "Readers", rule_plan))["reports"]}
+check("...a reply that is not an answer in the agreed format gets the status unusable, and its piece counts as not read",
+      reports[2]["status"] == reports[4]["status"] == "unusable" and reports[2]["report"] is None and reports[2]["reply"].startswith("I could not"))
+released = json.loads(reply["stage_results"]["output"][-1]["result"])
+check("...the rules combine the rest, and the combined answer passes the egress filter",
+      reply["status"] == "completed" and released == {"verdict": "bad", "count": 1 + 3 + 5, "ids": ["CR-1", "CR-3", "CR-5"], "summary": "Piece 1.\nPiece 3.\nPiece 5."})
+line, words, trace = intake_reads(reply, rule_method, "rule")
+check("...the case is partial, with the reason unusable, and the trace shows what the reader wrote and the combined answer",
+      line["coverage"] == {"pieces": 5, "not_read": {"2": "unusable", "4": "unusable"}} and "I could not find a JSON answer" in trace
+      and "THE COMBINED ANSWER" in trace and line["output"] == released)
+check("...the same answers combine to the same result every time",
+      all(box(rule_plan, (f / "bundles" / "case_a.md").read_text(), Model(rule_readers))["stage_results"]["output"][-1]["result"]
+          == reply["stage_results"]["output"][-1]["result"] for _ in range(3)))
+reply = box(rule_plan, (f / "bundles" / "case_a.md").read_text(), Model(lambda kind, n, prompt: "no answer here"))
+check("...when no reader gave a usable answer the case ends with the fixed string",
+      step_output(reply, "Combine", rule_plan) == "INVALID_CHUNKING: no reader returned a report" and reply["status"] == "blocked")
+
+WIDE = {"type": "object", "additionalProperties": False, "required": ["v"],
+        "properties": {"v": {"enum": ["ok", "bad", "unsure"]}, "n": {"type": "number"}, "flag": {"type": "boolean"},
+                       "items": {"type": "array", "items": {"type": "string"}}, "text": {"type": ["string", "null"]}}}
+def combined(rules, answers):
+    """What combine.py makes of these answers (one per piece, in order) under these rules ({field: 'rule text'})."""
+    parsed = chunking.read_rules({field: (text, 1) for field, text in rules.items()}, {**WIDE, "properties": {k: WIDE["properties"][k] for k in rules}})
+    assert not isinstance(parsed, str), parsed
+    step = chunking.step_code("combine.py", {"combine": parsed, "schema": WIDE})
+    reports = [{"n": n, "where": "w", "status": "read", "report": json.dumps(a)} for n, a in enumerate(answers, 1)]
+    return json.loads(chunking.run_step(step, step_2_output=json.dumps({"reports": reports})))
+V = lambda *values: [{"v": v} for v in values]
+check("any <value>: that value if at least one piece gave it, otherwise the value most pieces gave",
+      combined({"v": "any bad"}, V("ok", "bad", "ok")) == {"v": "bad"} and combined({"v": "any bad"}, V("ok", "unsure", "ok")) == {"v": "ok"})
+check("all <value>: that value only if every piece gave it, otherwise the most common of the other values",
+      combined({"v": "all ok"}, V("ok", "ok")) == {"v": "ok"} and combined({"v": "all ok"}, V("ok", "bad", "unsure", "bad")) == {"v": "bad"})
+check("majority: the value most pieces gave; a tie goes to the earliest of the tied pieces",
+      combined({"v": "majority"}, V("ok", "bad", "bad")) == {"v": "bad"} and combined({"v": "majority"}, V("unsure", "bad", "bad", "unsure", "ok")) == {"v": "unsure"})
+numbers_in = [{"v": "ok", "n": 2}, {"v": "ok", "n": 7.5}, {"v": "ok", "n": 1}]
+check("sum, max and min of a number", [combined({"v": "first", "n": r}, numbers_in)["n"] for r in ("sum", "max", "min")] == [10.5, 7.5, 1])
+check("join: for a list the items of all pieces in order, for a text the texts each on its own line; first: the first piece that has a value",
+      combined({"v": "first", "items": "join", "text": "join"}, [{"v": "unsure", "items": ["a", "b"], "text": "one"}, {"v": "ok", "items": [], "text": None}, {"v": "bad", "items": ["c"], "text": "three"}])
+      == {"v": "unsure", "items": ["a", "b", "c"], "text": "one\nthree"}
+      and combined({"v": "first", "text": "first"}, [{"v": "ok", "text": None}, {"v": "ok", "text": "second"}])["text"] == "second")
+check("a value after any is read as the field allows it: a word for a text, true for a boolean",
+      combined({"v": "first", "flag": "any true"}, [{"v": "ok", "flag": False}, {"v": "ok", "flag": True}])["flag"] is True)
+check("a field without a combine line is a mistake", says(RULE.replace("combine ids = join\n", ""))
+      == "chunking.txt: no combine line for the field ids; recombine = rule needs one line for every field of the answer")
+check("a combine line for a field the answer does not have", (says(RULE + "combine colour = first\n") or "").startswith(
+      "chunking.txt line 9: combine colour = first: the answer has no field colour; its fields are verdict, count, ids, summary"))
+check("sum on a text", says(RULE.replace("combine summary = join", "combine summary = sum")) == "chunking.txt line 8: combine summary = sum: sum stands on a number, and summary is not one")
+check("join on a number", says(RULE.replace("combine count = sum", "combine count = join")) == "chunking.txt line 6: combine count = join: join stands on a list or a text, and count is neither")
+check("a value after any that the field does not allow", says(RULE.replace("any bad", "any guilty"))
+      == 'chunking.txt line 5: combine verdict = any guilty: guilty is not a value that verdict allows ("ok", "bad")')
+check("a word that is not a rule, and any without a value",
+      "sometimes is not a rule; the rules are any <value>, all <value>, majority, sum, max, min, join, first" in (says(RULE.replace("any bad", "sometimes")) or "")
+      and (says(RULE.replace("any bad", "any")) or "").endswith("any needs a value, as in `any <value>`"))
+check("the same combine line twice", says(RULE + "combine count = max\n") == "chunking.txt line 9: combine count is given twice (first on line 6)")
+check("a combine line without recombine = rule is a mistake", says(MIX + "combine count = sum\n")
+      == "chunking.txt line 5: combine belongs to recombine = rule, not to recombine = final reader")
+check("the fit check refuses recombine = rule after a way to read that gives no answers, naming the line",
+      says(RULE.replace("read = answer", "read = findings")) == "chunking.txt line 4: recombine = rule needs an answer per piece in the audit's own format; read = findings does not give that")
+ANSWER_FINAL = "split = consecutive\npiece = 2000\nread = answer\nrecombine = final reader\n"
+f = folder("answer-final", ANSWER_FINAL)
+model = Model(lambda kind, n, prompt: ANSWER if kind == "final" else piece_answer(n))
+reply = box(plan_for(f), (f / "bundles" / "case_a.md").read_text(), model)
+check("read = answer with a final reader runs too: the final reader is given one answer per piece and told what they are",
+      reply["status"] == "completed" and "Each reader answered the audit for its piece alone." in model.prompts("final")[0]
+      and piece_answer(4) in model.prompts("final")[0])
+long_instructions = INSTRUCTIONS + "More instructions. " * 900
+check("output instructions long enough to push an answer reader over the limit are caught, though the piece alone would pass",
+      "does not fit tiny-20k" in (says(ANSWER_FINAL, model="tiny-20k", instructions=long_instructions) or "")
+      and says(MIX, model="tiny-20k", instructions=long_instructions) is None)
+
+# ======================================================================================
 # The plan (spec 9.1, 12.5)
 # ======================================================================================
 fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))
@@ -697,14 +789,14 @@ def made_line(model, coverage, error=None, chat=None):
     return {"case_id": "c", "auditor": f"box:{model}", "repeat": 0, "output": None if error else {}, "raw": None, "error": error,
             "coverage": coverage, "chat": chat}
 batch = [made_line("m1", {"pieces": 10, "not_read": {}}),
-         made_line("m1", {"pieces": 10, "not_read": {"3": "out of budget", "4": "too large"}}),
+         made_line("m1", {"pieces": 10, "not_read": {"3": "out of budget", "4": "too large", "9": "unusable"}}),
          made_line("m2", {"pieces": 10, "not_read": {"1": "failed"}}),
          made_line("m2", {"pieces": 4, "not_read": {"1": "failed", "2": "failed", "3": "out of budget", "4": "failed"}}, error="blocked: INVALID_CHUNKING: no reader returned a report"),
          made_line("m2", None)]
 t = chunking.totals(batch)
 check("the counters of batch.json add up over complete, partial and failed cases, and count a piece that was too large apart from a failed call",
       t["partial"] == 2 and t["partial_by_model"] == {"m1": 1, "m2": 1}
-      and t["readers"] == {"pieces": 34, "read": 27, "out_of_budget": 2, "failed": 4, "too_large": 1})
+      and t["readers"] == {"pieces": 34, "read": 26, "out_of_budget": 2, "failed": 4, "too_large": 1, "unusable": 1})
 check("a case of unknown coverage is left out of the counters and counted under coverage_unknown", t["coverage_unknown"] == 1)
 t = chunking.totals([made_line("m1", None), made_line("m1", None, error="blocked: stage query failed")])
 check("with no case of known coverage the counters are null, not zero", t["readers"] is None and t["coverage_unknown"] == 1 and t["partial"] == 0)

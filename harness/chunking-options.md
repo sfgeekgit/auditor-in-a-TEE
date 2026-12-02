@@ -10,6 +10,7 @@ and a test chooses one option for each in its `chunking.txt`:
 
 ```
 data -> Split -> pieces -> Readers -> reports -> Final Reader -> Egress Filter -> the answer
+                                              (or Combine, with recombine = rule)
 ```
 
 **The rule for this page.** It states only what follows from how the code works: what each model
@@ -75,7 +76,8 @@ the largest case make, and the largest number of model calls the run will make.
   (`chunking_hints.txt`) if the folder has them.
 - One final reader gives the answer. It is shown the agreement, the hints, what the readers handed
   forward, and the output instructions. It does not see the data. Its answer goes through the same
-  output filter as a one-pass answer.
+  output filter as a one-pass answer. (With `recombine = rule` there is no final reader: code
+  combines the readers' answers, and the result goes through the same filter.)
 - A reader that fails does not fail the case. The final reader is told which piece was not read,
   and the case is marked partial (see "A partial case" below).
 - One model does everything: the model named on the command line makes every call.
@@ -166,6 +168,19 @@ the largest case make, and the largest number of model calls the run will make.
 - **Settings.** None.
 - **How well it works.** Not measured yet.
 
+### `answer`
+
+- **What it does.** Each reader answers the whole audit for its piece alone, in the audit's own
+  answer format, as if its piece were all the data. Only these readers are shown the output
+  instructions. The wording asks for no size, because the form of the answer is the test's own.
+- **What the final reader ends up seeing.** One answer per piece, a verdict on each piece. With
+  `recombine = rule` there is no final reader: code combines these answers.
+- **What it can lose by construction.** A verdict on a piece is not a verdict on the whole. A
+  violation whose evidence is spread over several pieces looks clean in each of them, and an
+  approval in one piece cannot excuse what another piece shows. This is the plain baseline.
+- **Settings.** None.
+- **How well it works.** Not measured yet.
+
 ## Step 3: recombine
 
 ### `final reader`
@@ -179,6 +194,62 @@ the largest case make, and the largest number of model calls the run will make.
   that the reports raise and do not answer stays open.
 - **Settings.** None.
 - **How well it works.** Not measured yet.
+
+### `rule`
+
+- **What it does.** No model recombines. Each reader answers the audit for its own piece
+  (`read = answer`, which this option needs), and code makes one answer out of the pieces'
+  answers, field by field. The author says how, with one line for each field at the top of the
+  test's `schema.json`. An illustration, with the field names of one test:
+
+  ```text
+  read              = answer
+  recombine         = rule
+  combine verdict   = any violation
+  combine suspicion = max
+  combine count     = sum
+  combine findings  = join
+  combine summary   = join
+  ```
+
+  The rules:
+  - `any <value>`: that value if at least one piece gave it; otherwise the value most pieces gave.
+    This is "one violation is a violation".
+  - `all <value>`: that value only if every piece gave it; otherwise the most common of the other
+    values. This is "pass only if every piece passes".
+  - `majority`: the value most pieces gave.
+  - `sum`, `max`, `min`: for a number.
+  - `join`: for a list, the items of all pieces, in the order of the pieces; for a text, the texts
+    of all pieces in that order, each on a line of its own.
+  - `first`: the value of the first piece that has one.
+
+  Where "most" is a tie, the value of the earliest of the tied pieces wins.
+- **What ends up in the answer.** Exactly what the rules make of the pieces' answers. There is no
+  model call after the readers, and the same answers always combine to the same result. The
+  combined answer goes through the same output filter as every answer.
+- **What it can lose by construction.** Everything that `answer` loses, and nothing can put it
+  back: no model looks across the pieces. A rule works on a whole field at the top of the answer
+  and does not look inside a list or a nested part. Adding counts is right only when each thing
+  that is counted sits in one piece; a person or an account that turns up in several pieces is
+  counted in each. Voting across pieces is allowed and is seldom what an audit wants, since each
+  piece is a different part of the data.
+- **A reply that is not an answer.** A reader's reply that is not an answer in the agreed format
+  cannot be combined. That piece counts as not read, with the reason `unusable`, and the case is
+  partial. The rules see only the pieces that gave a usable answer.
+- **Checked before any paid call,** from the test's `schema.json`: every field at the top of the
+  answer has exactly one `combine` line, and no line names a field the answer does not have;
+  `sum`, `max` and `min` stand on fields that are numbers, and `join` on a list or a text; a value
+  written after `any` or `all` is one the field allows, where the schema lists the values allowed.
+- **Settings.** The `combine <field>` lines.
+- **How well it works.** Not measured yet.
+
+## Which options fit together
+
+Each option says what it needs from the step before it. Before any paid call the harness checks
+that each step fits the next and refuses a mix that cannot run, naming the line. It does not judge
+whether a mix is a good idea. With the options built so far, one kind of mix is refused:
+`recombine = rule` after any way to read but `answer`. `answer` followed by `final reader` runs,
+although verdicts on pieces do not add up.
 
 ## Writing `chunking.txt`
 
@@ -239,7 +310,8 @@ and at the end the totals for the readers and where the trace files are.
 - `bench/<batch>/results.jsonl`: one line per case, as always, with one more field, `coverage`:
   the number of pieces, and for each piece that was not read the reason (`out of budget`: the model
   used its whole budget before answering; `failed`: the call failed or came back empty;
-  `too large`: the prompt did not pass the size rule and was not sent).
+  `too large`: the prompt did not pass the size rule and was not sent; `unusable`, with
+  `recombine = rule` only: the reply is not an answer in the agreed format).
 - `bench/<batch>/batch.json`: the mix as read (`chunking`) and the totals of the batch (`partial`,
   `partial_by_model`, `coverage_unknown`, `readers`).
 - `runs/<run>/audit/plan.yaml`: the signed plan, with all the code and wording of the audit.
@@ -288,7 +360,7 @@ would lose its readers too.
 
 Money is not reported; the harness knows no prices. What it knows is the number of model calls, and
 the dry run prints it: for each audit of a case, one scope check, one reader per piece, and one
-final reader. A reading of the data costs about what one pass over that much data costs, plus the
+final reader (none with `recombine = rule`). A reading of the data costs about what one pass over that much data costs, plus the
 thinking of each reader. Up to four readers of one audit run at the same time.
 
 ## Sizes: the rule, and the warning

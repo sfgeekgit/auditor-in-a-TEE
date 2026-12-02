@@ -36,6 +36,7 @@ HINTS_HEADING = "ADVICE FROM THE AUTHOR OF THIS AUDIT, FOR AN AUDIT THAT IS READ
 WHAT = {   # the sentence that tells the final reader what kind of thing the readers handed forward
     "findings": "Each reader reported what its piece shows.",
     "own task": "Each reader was given a task written by the author of this audit. What each reader wrote is below.",
+    "answer": "Each reader answered the audit for its piece alone.",
 }
 
 
@@ -66,7 +67,47 @@ def reader_start(S, piece, count):
 def reader_prompt(S, piece, count):
     """A reader's first prompt: the start, then the task of this way of reading. With `read = own task`
     the task is the author's own text (reader_task.txt), word for word, under a heading that says so."""
-    return reader_start(S, piece, count) + fill(S["wording"]["task"], {"TASK": S["task"]})
+    return reader_start(S, piece, count) + fill(S["wording"]["task"], {
+        "TASK": S["task"], "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n")})
+
+
+def answer_of(reply, schema):
+    """A reader's reply as an answer in the audit's own format, or None when it is not one (recombine =
+    rule). The JSON object is found as the egress filter finds it. What is checked is the top of the
+    answer, which is what the rules combine: the fields the schema names and no others, each of an
+    allowed type and value. The inside of a list or a nested part is left to the egress filter, which
+    checks the combined answer in full."""
+    def is_type(v, t):
+        if t == "null":
+            return v is None
+        if t == "boolean":
+            return isinstance(v, bool)
+        if isinstance(v, bool):
+            return False
+        if t == "integer":
+            return isinstance(v, int) or (isinstance(v, float) and v.is_integer())
+        if t == "number":
+            return isinstance(v, (int, float))
+        return isinstance(v, {"string": str, "array": list, "object": dict}.get(t, ()))
+    found = re.search(r"\{.*\}", str(reply), re.S)
+    if not found:
+        return None
+    for text in (found.group(0), re.sub(r",\s*([}\]])", r"\1", found.group(0))):
+        try:
+            answer = json.loads(text)
+            break
+        except ValueError:
+            answer = None
+    fields = schema.get("properties", {})
+    if not isinstance(answer, dict) or any(k not in fields for k in answer) or any(k not in answer for k in schema.get("required", [])):
+        return None
+    for field, value in answer.items():
+        types = fields[field].get("type")
+        if types is not None and not any(is_type(value, t) for t in (types if isinstance(types, list) else [types])):
+            return None
+        if "enum" in fields[field] and json.dumps(value) not in [json.dumps(e) for e in fields[field]["enum"]]:
+            return None
+    return answer
 
 
 def call(S, ask, prompt):

@@ -746,9 +746,11 @@ words (`pieces`, `in order`, `words`, `answers`). The fit check is one compariso
 everything an option needs must be among the things the step before gives. A mix that cannot run
 is refused before any paid call, naming the line. The check does not judge whether a mix is wise.
 Built so far: `split = consecutive` and `split = files` (a case handed over already in pieces);
-`read = findings` and `read = own task` (the author's own
-task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`);
-`recombine = final reader`; and the setting `piece`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
+`read = findings`, `read = own task` (the author's own
+task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
+`read = answer`; `recombine = final reader` and `recombine = rule` (the pieces' answers combined
+by fixed rules, the `combine <field>` lines); and the setting `piece`. The fit check refuses
+`rule` after any way to read but `answer`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
 
 **Adding an option:** one entry in `OPTIONS` (and its settings in `SETTINGS`), its code or its
@@ -793,7 +795,8 @@ the constant with it.
 failing one time in twenty, four cases in five would otherwise fail). A reader has failed when
 there is no report from it: the model used its whole budget before answering (`out of budget`),
 the call failed or came back empty (`failed`), or the prompt did not pass the size rule and was
-not sent (`too large`). The code never looks at what a report says: a reader that writes "nothing
+not sent (`too large`); with `recombine = rule` also when its reply is not an answer in the
+agreed format (`unusable`). The code never looks at what a report says: a reader that writes "nothing
 relevant" has done its job. The final reader is shown, in that piece's place, a fixed text saying
 it was not read and must not be counted as clean, and the first line it is shown counts and names
 the pieces not read. The case is then **partial**: answered, graded with the others, and marked
@@ -805,7 +808,8 @@ again, and `--repeats` is not a retry: each repeat is a whole chunked audit with
 **How a chunked case can end with nothing released.** Plan code ends a case with one of five fixed
 strings, written once in `chunk/common.py`: `INVALID_CHUNKING: no reader returned a report`,
 `... too large for the final reader`, `... the final reader ran out of budget`, `... the final
-reader gave no answer`, `... step failed`. Each starts with `INVALID`, so the stage fails. Every
+reader gave no answer`, `... step failed`. Each starts with `INVALID`, so the stage fails. (With `recombine = rule` only
+the first and the last can occur.) Every
 chunking program runs inside one `try` and sets the last string on any error, because a Python
 step that throws counts as a success in the box. The intake reports the reason of a failed
 chunked case (`blocked: INVALID_CHUNKING: no reader returned a report`) only when a step output is
@@ -854,8 +858,26 @@ marker can turn up in the data), and cutting a file that is too large (the autho
 exactly these pieces; changing them quietly would test something the author did not write, so
 the folder is refused, naming the case, the file and the model).
 
+**Answers combined by rule** (`read = answer` with `recombine = rule`; Nick, 2026-12-01: all must
+pass, any one fails, voting, adding up). Each reader answers the whole audit for its own piece in
+the audit's own format (only these readers are shown the output instructions), and the step
+`Combine` (`chunk/combine.py`, no model, in the place of the `Final Reader`) makes one answer
+field by field from the author's `combine <field> = <rule>` lines: `any <value>`, `all <value>`,
+`majority`, `sum`, `max`, `min`, `join`, `first`. `read_rules` in `chunking.py` checks the lines
+against the test's `schema.json` before any paid call (a line for every top-level field and for
+no other, a rule that suits the field's type, a value the field allows). A reply that is not an
+answer in the agreed format gets the status `unusable` in the `Readers` step and counts as not
+read. What "usable" means is checked at the top of the answer only (`answer_of` in `common.py`:
+the schema's fields and no others, each of an allowed type and value), because that is what the
+rules combine; the inside of a list or a nested object is left to the egress filter, which checks
+the combined answer in full, so a piece's answer that is wrong only deep inside fails the case at
+the filter as it would in one pass. That was chosen over a second copy of the filter's schema
+check in the shared lines, which would have to be kept the same by hand. Deliberately not there:
+rules that look inside a list, counting a thing once when it turns up in several pieces, and any
+weighing of pieces.
+
 **The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `read_own.txt`,
-`final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
+`read_answer.txt`, `final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
 change of wording can change results, so note each change here with its date. 2026-12-02: first
 wording, as drafted in section 19 of the spec.
 

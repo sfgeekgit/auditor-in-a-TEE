@@ -64,10 +64,14 @@ OPTIONS = {
                      "says": "each reader reports what its piece shows, for and against, and its open questions"},
         "own task": {"needs": ["pieces"], "gives": ["words"],
                      "says": "each reader does the task that the test's author wrote in reader_task.txt"},
+        "answer": {"needs": ["pieces"], "gives": ["words", "answers"],
+                   "says": "each reader answers the whole audit for its piece alone, in the audit's own answer format"},
     },
     "recombine": {
         "final reader": {"needs": ["words"], "gives": [],
                          "says": "one final reader answers the audit from what the readers handed forward"},
+        "rule": {"needs": ["answers"], "gives": [],
+                 "says": "no model: the pieces' answers are combined field by field, by `combine <field> = <rule>` lines"},
     },
 }
 STEPS = ["split", "read", "recombine"]
@@ -83,6 +87,58 @@ SETTINGS = {
 }
 
 
+# The rules of `recombine = rule`, one for every field at the top of the answer: `combine <field> = <rule>`.
+RULES = {"any": "any <value>: that value if at least one piece gave it, else the value most pieces gave",
+         "all": "all <value>: that value only if every piece gave it, else the most common of the other values",
+         "majority": "majority: the value most pieces gave (a tie goes to the earliest piece)",
+         "sum": "sum: for a number", "max": "max: for a number", "min": "min: for a number",
+         "join": "join: for a list, the items of all pieces in order; for a text, the texts, each on its own line",
+         "first": "first: the value of the first piece that has one"}
+
+
+def read_rules(lines, schema):
+    """The `combine` lines of chunking.txt checked against the test's schema.json. `lines` is
+    {field: (rule text, line number)}. Returns {field: [rule, value]} in the order of the schema's fields,
+    or one line naming the problem."""
+    fields, combine = schema.get("properties", {}), {}
+    for field, (text, number) in lines.items():
+        where = f"chunking.txt line {number}: combine {field} = {text}: "
+        if field not in fields:
+            return where + f"the answer has no field {field}; its fields are {', '.join(fields)}"
+        rule, _, value = text.partition(" ")
+        value = value.strip()
+        types = fields[field].get("type") or []
+        types = types if isinstance(types, list) else [types]
+        if rule not in RULES:
+            return where + f"{rule} is not a rule; the rules are any <value>, all <value>, {', '.join(list(RULES)[2:])}"
+        if (rule in ("any", "all")) != bool(value):
+            return where + (f"{rule} needs a value, as in `{rule} <value>`" if not value else f"{rule} takes no value")
+        if rule in ("sum", "max", "min") and not ("integer" in types or "number" in types):
+            return where + f"{rule} stands on a number, and {field} is not one"
+        if rule == "join" and not ("array" in types or "string" in types):
+            return where + f"join stands on a list or a text, and {field} is neither"
+        if rule in ("any", "all"):
+            # The value as written, or as JSON (true, 3, null) when the field does not allow the text itself.
+            candidates = [value]
+            try:
+                candidates.append(json.loads(value))
+            except ValueError:
+                pass
+            allowed = fields[field].get("enum")
+            if allowed is not None:
+                candidates = [c for c in candidates if json.dumps(c) in [json.dumps(a) for a in allowed]]
+                if not candidates:
+                    return where + f"{value} is not a value that {field} allows ({', '.join(json.dumps(a) for a in allowed)})"
+            elif "string" not in types and len(candidates) == 2:
+                candidates = candidates[1:]
+            value = candidates[0]
+        combine[field] = [rule, value if rule in ("any", "all") else None]
+    for field in fields:
+        if field not in combine:
+            return f"chunking.txt: no combine line for the field {field}; recombine = rule needs one line for every field of the answer"
+    return {field: combine[field] for field in fields}
+
+
 def needs(method):
     """The settings this mix uses."""
     return [name for name, s in SETTINGS.items() if any(method[step] == option for step, option in s["of"])]
@@ -94,7 +150,7 @@ def read_method(folder):
     path = Path(folder) / "chunking.txt"
     if not path.exists():
         return None
-    values, at = {}, {}
+    values, at, rules = {}, {}, {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
@@ -104,8 +160,12 @@ def read_method(folder):
         where = f"chunking.txt line {number}: "
         if not (name and equals and value):
             return where + "expected 'name = value'"
+        if name.startswith("combine ") and name[8:] not in rules:
+            rules[name[8:]] = (" ".join(value.split()), number)
+            continue
         if name not in STEPS and name not in SETTINGS:
-            return where + f"{name} is not a line of chunking.txt; the lines are {', '.join(STEPS + list(SETTINGS))}"
+            return where + (f"{name} is not a line of chunking.txt; the lines are {', '.join(STEPS + list(SETTINGS))}, combine <field>"
+                            if not name.startswith("combine ") else f"{name} is given twice (first on line {rules[name[8:]][1]})")
         if name in values:
             return where + f"{name} is given twice (first on line {at[name]})"
         values[name], at[name] = value, number
@@ -149,6 +209,14 @@ def read_method(folder):
                         "answers": "an answer per piece in the audit's own format"}[need]
                 return (f"chunking.txt line {at[step]}: {step} = {method[step]} needs {what}; "
                         f"{before} = {method[before]} does not give that")
+    # Combining by rule: one `combine` line for every field of the answer, checked against the test's schema.
+    if rules and method["recombine"] != "rule":
+        field, (text, number) = next(iter(rules.items()))
+        return f"chunking.txt line {number}: combine belongs to recombine = rule, not to recombine = {method['recombine']}"
+    if method["recombine"] == "rule":
+        method["combine"] = read_rules(rules, json.loads((Path(folder) / "schema.json").read_text(encoding="utf-8")))
+        if isinstance(method["combine"], str):
+            return method["combine"]
     # The author's own task for the readers: there with `read = own task`, and only then.
     task = Path(folder) / "reader_task.txt"
     if method["read"] == "own task" and not (task.exists() and task.read_text(encoding="utf-8").strip()):
@@ -194,7 +262,7 @@ def read_texts(folder):
     """The author's texts that a chunked audit uses, as they stand in the folder (never edited)."""
     text = lambda name: (Path(folder) / name).read_text(encoding="utf-8") if (Path(folder) / name).exists() else ""
     return {"agreement": text("audit_agreement.txt"), "output_instructions": text("output_instructions.txt"),
-            "hints": text("chunking_hints.txt"), "task": text("reader_task.txt")}
+            "hints": text("chunking_hints.txt"), "task": text("reader_task.txt"), "schema": text("schema.json")}
 
 
 def settings(method, model_window, max_tokens, texts):
@@ -208,6 +276,8 @@ def settings(method, model_window, max_tokens, texts):
             "window": model_window, "max_tokens": max_tokens, "frame_tokens": FRAME_TOKENS, "at_once": READERS_AT_ONCE,
             "agreement": texts["agreement"], "hints": texts["hints"], "output_instructions": texts["output_instructions"],
             "task": texts["task"],
+            # Only with recombine = rule: the rules, and the test's schema, which says what a usable answer is.
+            "combine": method.get("combine"), "schema": json.loads(texts["schema"]) if method["recombine"] == "rule" else None,
             "wording": {"reader_start": wording("reader_start"), "task": wording(task), "final": wording("final")}}
 
 
@@ -230,8 +300,9 @@ def split_data(S, data):
 
 
 def calls_per_case(method, pieces):
-    """The largest number of model calls one audit of a case makes: the scope check, one per piece, the final reader."""
-    return 1 + pieces + 1
+    """The largest number of model calls one audit of a case makes: the scope check, one per piece, and
+    the final reader (none with recombine = rule)."""
+    return 1 + pieces + (method["recombine"] != "rule")
 
 
 def check_sizes(method, cases, windows, max_tokens, texts):
@@ -256,10 +327,11 @@ def check_sizes(method, cases, windows, max_tokens, texts):
                         f"{size} bytes and does not fit {smallest} (window {windows[smallest]} tokens, budget {max_tokens}; "
                         f"a prompt may have {windows[smallest] - max_tokens - FRAME_TOKENS} bytes). {advice}"), None
     # On paper: would the reports fit the final reader if every reader wrote as much as the wording asks?
+    # With recombine = rule there is no final reader, and so nothing to estimate for one.
     most = max(counts.values(), default=0)
     paper = [{"n": n, "where": "source lines 100000 to 100999", "status": "read", "report": "x" * REPORT_CHARS}
              for n in range(1, most + 1)]
-    size = len(common["final_prompt"](S, paper).encode("utf-8", "replace"))
+    size = len(common["final_prompt"](S, paper).encode("utf-8", "replace")) if method["recombine"] != "rule" else 0
     room = windows[smallest] - max_tokens - FRAME_TOKENS
     warning = None if size <= room else (
         "WARNING: if every reader hands forward as much as it is asked to, the final reader cannot hold it "
@@ -272,11 +344,16 @@ def check_sizes(method, cases, windows, max_tokens, texts):
 def describe(method):
     """The mix in one line, for the intake's messages."""
     return (f"split {method['split']}, read {method['read']}, recombine {method['recombine']}"
-            + "".join(f", {name} {method[name]}" for name in needs(method)))
+            + "".join(f", {name} {method[name]}" for name in needs(method))
+            + "".join(f", combine {field} = {rule}{'' if value is None else ' ' + str(value)}"
+                      for field, (rule, value) in (method.get("combine") or {}).items()))
 
 
 def how_read(method):
     """The sentence of the plan's summary that says how the export is read (plan_bench.yaml, HOW_READ)."""
+    if method["recombine"] == "rule":
+        return ("It then cuts the export into pieces, has a separate reader answer the audit for each piece, with the "
+                "agreement and the reply instructions, and combines those answers field by field by a fixed rule, with no model")
     return ("It then cuts the export into pieces, gives each piece to a separate reader, and has a final "
             "reader answer from what the readers hand forward, with the agreement and the reply instructions")
 
@@ -295,6 +372,9 @@ def audit_steps(method, model, reasoning, max_tokens, temperature, provider, win
         ("Final Reader", "final.py", asking, "One model call that sees what the readers handed forward, never the export, "
                                              "and answers in the agreed JSON format. Output is held inside the TEE until the egress filter passes."),
     ]
+    if method["recombine"] == "rule":   # no final reader: code combines the readers' answers
+        steps[-1] = ("Combine", "combine.py", "", "Makes one answer out of the readers' answers, field by field, by the signed rules. "
+                                                  "No model call. Output is held inside the TEE until the egress filter passes.")
     text = ""
     for number, (title, program, model_lines, description) in enumerate(steps, 1):
         code = step_code(program, S)
@@ -361,6 +441,7 @@ def write_trace(path, case, model, method, trace, released, error):
            f"case: {case}", f"model: {model}", f"mix: {describe(method)}",
            f"reading: {coverage_words(trace['coverage'], error)}"]
     out += [f"  piece {r['n']} not read: {r['status']}" for r in reports if r["status"] != "read"]
+    by_rule = method["recombine"] == "rule"
     out.append("ended: " + ("an answer was released" if error is None else error))
     out += ["", "=" * 78, "THE PIECES (their text is in the run's audit/results.json, in the output of the Split step)", ""]
     try:
@@ -370,9 +451,11 @@ def write_trace(path, case, model, method, trace, released, error):
     out += [f"  piece {r['n']}: {r['where']}, {sizes.get(r['n'], '?')} characters" for r in reports]
     out += ["", "=" * 78, "WHAT EACH READER HANDED FORWARD", ""]
     for r in reports:
-        out += [f"--- piece {r['n']} ({r['where']}): {r['status']} ---", (r["report"] or "(no report)").strip("\n"), ""]
+        out += [f"--- piece {r['n']} ({r['where']}): {r['status']} ---",
+                (r["report"] or r.get("reply") or "(no report)").strip("\n"), ""]
     final = outputs.get(max(outputs))
-    out += ["=" * 78, "THE FINAL READER'S REPLY, before the egress filter", "", str(final).strip("\n"), ""]
+    out += ["=" * 78, "THE COMBINED ANSWER (recombine = rule: made by code from the readers' answers, no model call), before the egress filter"
+            if by_rule else "THE FINAL READER'S REPLY, before the egress filter", "", str(final).strip("\n"), ""]
     path.parent.mkdir(exist_ok=True)
     path.write_text("\n".join(out), encoding="utf-8")
 
@@ -400,7 +483,7 @@ def totals_words(t):
         return "readers: not known (no case of this batch shows its coverage)"
     r = t["readers"]
     return (f"readers: {r['pieces']} pieces, {r['read']} read, {r['out_of_budget']} out of budget, {r['failed']} failed, "
-            f"{r['too_large']} too large to send" + (f"; coverage unknown for {t['coverage_unknown']} answered case(s)" if t["coverage_unknown"] else ""))
+            f"{r['too_large']} too large to send, {r['unusable']} gave no usable answer" + (f"; coverage unknown for {t['coverage_unknown']} answered case(s)" if t["coverage_unknown"] else ""))
 
 
 def totals(lines):
@@ -415,7 +498,7 @@ def totals(lines):
         pieces = sum(c["pieces"] for c in known)
         readers = {"pieces": pieces, "read": pieces - len(reasons),
                    **{key: reasons.count(reason) for key, reason in
-                      (("out_of_budget", "out of budget"), ("failed", "failed"), ("too_large", "too large"))}}
+                      (("out_of_budget", "out of budget"), ("failed", "failed"), ("too_large", "too large"), ("unusable", "unusable"))}}
     by_model = {}
     for l in partial:
         by_model[l["auditor"].split(":", 1)[1]] = by_model.get(l["auditor"].split(":", 1)[1], 0) + 1
@@ -431,4 +514,6 @@ def help_text():
         rows += [f"    {name:<14}{option['says']}" for name, option in OPTIONS[step].items()]
     rows.append("  settings:")
     rows += [f"    {name:<14}{s['says']}" for name, s in SETTINGS.items()]
+    rows.append("  combine <field> = <rule>, one line for every field of the answer, with recombine = rule:")
+    rows += [f"    {says}" for says in RULES.values()]
     return "\n".join(rows)

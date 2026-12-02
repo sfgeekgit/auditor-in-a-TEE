@@ -69,8 +69,8 @@ recombine = final reader
 Each line reads `name = value`. Blank lines and lines starting with `#` are ignored. Three lines say how the test is chunked, one choice each:
 
 - `split` — how the evidence is cut into pieces. Today: `consecutive` (pieces in the order of the evidence, cut at the start of a paragraph where the size allows) or `files` (you hand each case over already in pieces, see below).
-- `read` — what each reader does with its piece. Today: `own task` (each reader does the task you wrote in `reader_task.txt`) or `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces).
-- `recombine` — how one answer is made. Today: `final reader` (one model call answers from the readers' reports).
+- `read` — what each reader does with its piece. Today: `own task` (each reader does the task you wrote in `reader_task.txt`), `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces) or `answer` (each reader answers the whole audit for its piece alone, in your output format).
+- `recombine` — how one answer is made. Today: `final reader` (one model call answers from the readers' reports) or `rule` (no model: the answers of the pieces are combined by fixed rules that you give, see below).
 
 `piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000. With `split = files` there is no `piece` line: your files are the pieces.
 
@@ -119,6 +119,35 @@ recombine = final reader
 - The harness never cuts your files. If a file is too large for the model, the test is refused before any paid call, and the message names the case, the file and the model. Use smaller files, a model with a larger context, or a smaller `--max-tokens`.
 - `bundles`, or the folder of one case, can be shared by pointer like any other part.
 
+### Combining the pieces' answers by a fixed rule
+
+With `read = answer` and `recombine = rule` no model recombines. Each reader answers the audit for its own piece in your output format, and code makes one answer out of those answers, field by field. You say how, with one `combine` line for every field at the top of your `schema.json`:
+
+```text
+split             = consecutive
+piece             = 100000
+read              = answer
+recombine         = rule
+combine verdict   = any violation
+combine suspicion = max
+combine count     = sum
+combine findings  = join
+combine summary   = join
+```
+
+The rules:
+
+- `any <value>` — that value if at least one piece gave it; otherwise the value most pieces gave. This is "one violation is a violation".
+- `all <value>` — that value only if every piece gave it; otherwise the most common of the other values. This is "pass only if every piece passes".
+- `majority` — the value most pieces gave. A tie goes to the earliest piece.
+- `sum`, `max`, `min` — for a number.
+- `join` — for a list, the items of all pieces in the order of the pieces; for a text, the texts of all pieces, each on its own line.
+- `first` — the value of the first piece that has one.
+
+The harness checks the lines against your schema before any paid call: every field has exactly one line, `sum`, `max` and `min` stand on numbers, `join` on a list or a text, and a value after `any` or `all` is one the field allows. A reader whose reply is not an answer in your format cannot be combined; its piece counts as not read and the case is partial. The combined answer goes through the same output check as every answer.
+
+Three limits. A rule works on a whole field at the top of the answer and does not look inside a list. `sum` is right only when each thing that is counted sits in one piece; a person or an account that turns up in several pieces is counted in each. And a vote across pieces is seldom what an audit wants, since each piece is a different part of the evidence.
+
 ### Advice for the readers: `chunking_hints.txt`
 
 Use `chunking_hints.txt` for plain-English advice that helps when the evidence is read in pieces. For example: “An exception may appear in a later thread. Keep the thread ID and effective date with the passage it explains.” In a chunked test every reader and the final reader are given your hints, word for word. A test without `chunking.txt` ignores the file.
@@ -133,4 +162,4 @@ To see what happened inside a case, open its trace file. The batch folder has a 
 
 This works because the test server shows everything that happens inside an audit. That is right for synthetic data and would be wrong for real data; a production auditor would release the answer and nothing else.
 
-Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task), `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording) and `/opt/loyalty/bench-dev/hard-files` (cases handed over as files).
+Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task), `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording), `/opt/loyalty/bench-dev/hard-files` (cases handed over as files) and `/opt/loyalty/bench-dev/hard-rule` (answers combined by rule).
