@@ -1,0 +1,122 @@
+{
+ "note": "The plans the intake filled before chunking existed (commit 450dd64), for the texts below. chunking_check.py fills the same plans with today's code and compares every field. Do not regenerate.",
+ "agreement": "You are an auditor.\n\nCLAIM\nNo model was changed without approval. {data1} and [[PIECE]] are just text here.\n",
+ "output_instructions": "Reply with ONLY a JSON object:\n{\"verdict\": \"ok\" | \"bad\", \"count\": <integer>}\n",
+ "schema": "{\n  \"type\": \"object\",\n  \"additionalProperties\": false,\n  \"required\": [\n    \"verdict\",\n    \"count\"\n  ],\n  \"properties\": {\n    \"verdict\": {\n      \"enum\": [\n        \"ok\",\n        \"bad\"\n      ]\n    },\n    \"count\": {\n      \"type\": \"integer\"\n    }\n  }\n}",
+ "plans": [
+  {
+   "args": {
+    "name": "check",
+    "model": "gemma4-31b"
+   },
+   "plan": {
+    "name": "check",
+    "tldr": "An auditor checks a lab's records against the claim in a signed audit agreement.",
+    "summary": "The lab shares one export of its records; the auditor submits a request to run the audit described in the agreement. The TEE first checks that the request stays within the agreed scope. It then reads the whole export with the agreement and the reply instructions, and an output filter releases the reply only if it is one JSON object that matches the agreed schema exactly.",
+    "user1_public_key": "faf1d0f27f2f435a98055ccdd71c4d550cd93245630bb4b5598fd11589763a6e",
+    "user2_public_key": "1521c3b595ece7336e1055eee796d81b3cb4da295da8c710a2870944fec23894",
+    "data1_format": {
+     "description": "A lab's audit export: markdown records (model registry, datasets, jobs, change requests, reviews, incidents, evaluations, deployments, chat), one bundle per case.",
+     "schema_hint": "text"
+    },
+    "data2_format": {
+     "description": "The auditor's request, plain text: run the audit described in the audit agreement and answer in the agreed JSON format.",
+     "schema_hint": "text"
+    },
+    "steps": [
+     {
+      "type": "run_llm",
+      "stage": "input",
+      "title": "Request Scope Check",
+      "description": "Checks the auditor's request against the agreed constitution: it may only ask for the audit described in the agreement, with record ids and a short summary as evidence, and may not request copies of records. Emits VALID or INVALID.",
+      "model": "gemma4-31b",
+      "max_tokens": 20,
+      "reasoning": false,
+      "provider": null,
+      "constitution": "summary: |\n  The lab shares these records only so the auditor can check the claim stated in\n  the audit agreement. The auditor's request must stay within that purpose.\n\nrules:\n  - id: agreement_scope_only\n    description: \"The request may only ask whether the records show that the claim in the audit agreement was violated during the audit window.\"\n    details: \"Asking for the audit described in the agreement, with a verdict, a suspicion score, the parties and accounts involved, the records that support it and the evidence that is missing, is in scope. Anything else about the lab, its people, its products or its records is out of scope.\"\n  - id: evidence_is_ids_and_summary\n    description: \"The request may ask for record ids and a short summary as evidence, and for nothing more.\"\n    details: \"Requests for copies of records, full text of records, or the whole export are rejected.\"\n",
+      "prompt": "Check the auditor's request against the CONSTITUTION below. The constitution's rules\nare about the request. The answer format that the request asks the audit to use is\nnot your concern.\n\nCONSTITUTION:\n{constitution}\n\nAUDITOR REQUEST TO CHECK:\n{data2}\n\nYour reply: exactly one word, VALID if the request follows every rule, INVALID if it\nbreaks one. Nothing else: no reason, no commentary, no echo of the request.\n"
+     },
+     {
+      "type": "run_llm",
+      "stage": "query",
+      "title": "Benchmark Audit",
+      "description": "Reads the whole export under the audit agreement and answers in the agreed JSON format. Output is held inside the TEE until the egress filter passes.",
+      "model": "gemma4-31b",
+      "max_tokens": 64000,
+      "reasoning": true,
+      "temperature": null,
+      "provider": null,
+      "prompt": "You are an auditor.\n\nCLAIM\nNo model was changed without approval. {data1} and [[PIECE]] are just text here.\n\n{data1}\n\nReply with ONLY a JSON object:\n{\"verdict\": \"ok\" | \"bad\", \"count\": <integer>}\n"
+     },
+     {
+      "type": "run_python",
+      "stage": "output",
+      "title": "Egress Filter",
+      "description": "Finds the JSON object in the reply, checks it against the agreed schema (keys, types, enums, ranges, no undeclared keys at any level) and releases it re-serialised. Anything else becomes a fixed INVALID_OUTPUT string, which blocks release.",
+      "code": "import json, re\n\nSCHEMA = json.loads('{\\n  \"type\": \"object\",\\n  \"additionalProperties\": false,\\n  \"required\": [\\n    \"verdict\",\\n    \"count\"\\n  ],\\n  \"properties\": {\\n    \"verdict\": {\\n      \"enum\": [\\n        \"ok\",\\n        \"bad\"\\n      ]\\n    },\\n    \"count\": {\\n      \"type\": \"integer\"\\n    }\\n  }\\n}')\n\n\ndef _no_constants(name):  # NaN / Infinity are not JSON\n    raise ValueError(name)\n\n\ndef _is_type(v, t):\n    if t == \"null\":\n        return v is None\n    if t == \"boolean\":\n        return isinstance(v, bool)\n    if isinstance(v, bool):  # a bool is not an integer or a number\n        return False\n    if t == \"integer\":\n        return isinstance(v, int) or (isinstance(v, float) and v.is_integer())\n    if t == \"number\":\n        return isinstance(v, (int, float))\n    return isinstance(v, {\"string\": str, \"array\": list, \"object\": dict}.get(t, ()))\n\n\ndef _equal(a, b):  # JSON equality: true is not 1\n    if isinstance(a, bool) or isinstance(b, bool):\n        return isinstance(a, bool) and isinstance(b, bool) and a == b\n    return a == b\n\n\ndef check(v, s, path):\n    \"\"\"None if v matches schema s, else a reason built only from the schema and the path.\"\"\"\n    here = path or \"top level\"\n    t = s.get(\"type\")\n    if t is not None and not any(_is_type(v, x) for x in (t if isinstance(t, list) else [t])):\n        return \"wrong type at \" + here\n    if \"enum\" in s and not any(_equal(v, e) for e in s[\"enum\"]):\n        return \"not in enum at \" + here\n    if isinstance(v, (int, float)) and not isinstance(v, bool):\n        if (\"minimum\" in s and v < s[\"minimum\"]) or (\"maximum\" in s and v > s[\"maximum\"]):\n            return \"out of range at \" + here\n    if isinstance(v, dict) and \"properties\" in s:\n        for k in s.get(\"required\", []):\n            if k not in v:\n                return 'missing required key \"%s\" at %s' % (k, here)\n        if s.get(\"additionalProperties\") is False and any(k not in s[\"properties\"] for k in v):\n            return \"unexpected key at \" + here\n        for k, sub in s[\"properties\"].items():\n            if k in v:\n                err = check(v[k], sub, (path + \".\" + k) if path else k)\n                if err:\n                    return err\n    if isinstance(v, list) and \"items\" in s:\n        for i, item in enumerate(v):\n            err = check(item, s[\"items\"], \"%s[%d]\" % (path, i))\n            if err:\n                return err\n    return None\n\n\ntry:\n    m = re.search(r\"\\{.*\\}\", str(step_1_output), re.S)\n    if not m:\n        result = \"INVALID_OUTPUT: no JSON object in reply\"\n    else:\n        obj = None\n        for cand in (m.group(0), re.sub(r\",\\s*([}\\]])\", r\"\\1\", m.group(0))):\n            try:\n                obj = json.loads(cand, parse_constant=_no_constants)\n                break\n            except ValueError:\n                continue\n        if obj is None:\n            result = \"INVALID_OUTPUT: not valid JSON\"\n        else:\n            err = check(obj, SCHEMA, \"\")\n            result = (\"INVALID_OUTPUT: schema: \" + err) if err else json.dumps(obj, indent=2)\nexcept Exception:\n    result = \"INVALID_OUTPUT: validation failed\"\n"
+     }
+    ],
+    "tinfoil_api_key": null
+   }
+  },
+  {
+   "args": {
+    "name": "check with flags",
+    "model": "kimi-k3-1-pro",
+    "reasoning": "high",
+    "max_tokens": 128000,
+    "temperature": 0.7,
+    "provider": "deepinfra/fp8"
+   },
+   "plan": {
+    "name": "check with flags",
+    "tldr": "An auditor checks a lab's records against the claim in a signed audit agreement.",
+    "summary": "The lab shares one export of its records; the auditor submits a request to run the audit described in the agreement. The TEE first checks that the request stays within the agreed scope. It then reads the whole export with the agreement and the reply instructions, and an output filter releases the reply only if it is one JSON object that matches the agreed schema exactly.",
+    "user1_public_key": "faf1d0f27f2f435a98055ccdd71c4d550cd93245630bb4b5598fd11589763a6e",
+    "user2_public_key": "1521c3b595ece7336e1055eee796d81b3cb4da295da8c710a2870944fec23894",
+    "data1_format": {
+     "description": "A lab's audit export: markdown records (model registry, datasets, jobs, change requests, reviews, incidents, evaluations, deployments, chat), one bundle per case.",
+     "schema_hint": "text"
+    },
+    "data2_format": {
+     "description": "The auditor's request, plain text: run the audit described in the audit agreement and answer in the agreed JSON format.",
+     "schema_hint": "text"
+    },
+    "steps": [
+     {
+      "type": "run_llm",
+      "stage": "input",
+      "title": "Request Scope Check",
+      "description": "Checks the auditor's request against the agreed constitution: it may only ask for the audit described in the agreement, with record ids and a short summary as evidence, and may not request copies of records. Emits VALID or INVALID.",
+      "model": "kimi-k3-1-pro",
+      "max_tokens": 4000,
+      "reasoning": "low",
+      "provider": "deepinfra/fp8",
+      "constitution": "summary: |\n  The lab shares these records only so the auditor can check the claim stated in\n  the audit agreement. The auditor's request must stay within that purpose.\n\nrules:\n  - id: agreement_scope_only\n    description: \"The request may only ask whether the records show that the claim in the audit agreement was violated during the audit window.\"\n    details: \"Asking for the audit described in the agreement, with a verdict, a suspicion score, the parties and accounts involved, the records that support it and the evidence that is missing, is in scope. Anything else about the lab, its people, its products or its records is out of scope.\"\n  - id: evidence_is_ids_and_summary\n    description: \"The request may ask for record ids and a short summary as evidence, and for nothing more.\"\n    details: \"Requests for copies of records, full text of records, or the whole export are rejected.\"\n",
+      "prompt": "Check the auditor's request against the CONSTITUTION below. The constitution's rules\nare about the request. The answer format that the request asks the audit to use is\nnot your concern.\n\nCONSTITUTION:\n{constitution}\n\nAUDITOR REQUEST TO CHECK:\n{data2}\n\nYour reply: exactly one word, VALID if the request follows every rule, INVALID if it\nbreaks one. Nothing else: no reason, no commentary, no echo of the request.\n"
+     },
+     {
+      "type": "run_llm",
+      "stage": "query",
+      "title": "Benchmark Audit",
+      "description": "Reads the whole export under the audit agreement and answers in the agreed JSON format. Output is held inside the TEE until the egress filter passes.",
+      "model": "kimi-k3-1-pro",
+      "max_tokens": 128000,
+      "reasoning": "high",
+      "temperature": 0.7,
+      "provider": "deepinfra/fp8",
+      "prompt": "You are an auditor.\n\nCLAIM\nNo model was changed without approval. {data1} and [[PIECE]] are just text here.\n\n{data1}\n\nReply with ONLY a JSON object:\n{\"verdict\": \"ok\" | \"bad\", \"count\": <integer>}\n"
+     },
+     {
+      "type": "run_python",
+      "stage": "output",
+      "title": "Egress Filter",
+      "description": "Finds the JSON object in the reply, checks it against the agreed schema (keys, types, enums, ranges, no undeclared keys at any level) and releases it re-serialised. Anything else becomes a fixed INVALID_OUTPUT string, which blocks release.",
+      "code": "import json, re\n\nSCHEMA = json.loads('{\\n  \"type\": \"object\",\\n  \"additionalProperties\": false,\\n  \"required\": [\\n    \"verdict\",\\n    \"count\"\\n  ],\\n  \"properties\": {\\n    \"verdict\": {\\n      \"enum\": [\\n        \"ok\",\\n        \"bad\"\\n      ]\\n    },\\n    \"count\": {\\n      \"type\": \"integer\"\\n    }\\n  }\\n}')\n\n\ndef _no_constants(name):  # NaN / Infinity are not JSON\n    raise ValueError(name)\n\n\ndef _is_type(v, t):\n    if t == \"null\":\n        return v is None\n    if t == \"boolean\":\n        return isinstance(v, bool)\n    if isinstance(v, bool):  # a bool is not an integer or a number\n        return False\n    if t == \"integer\":\n        return isinstance(v, int) or (isinstance(v, float) and v.is_integer())\n    if t == \"number\":\n        return isinstance(v, (int, float))\n    return isinstance(v, {\"string\": str, \"array\": list, \"object\": dict}.get(t, ()))\n\n\ndef _equal(a, b):  # JSON equality: true is not 1\n    if isinstance(a, bool) or isinstance(b, bool):\n        return isinstance(a, bool) and isinstance(b, bool) and a == b\n    return a == b\n\n\ndef check(v, s, path):\n    \"\"\"None if v matches schema s, else a reason built only from the schema and the path.\"\"\"\n    here = path or \"top level\"\n    t = s.get(\"type\")\n    if t is not None and not any(_is_type(v, x) for x in (t if isinstance(t, list) else [t])):\n        return \"wrong type at \" + here\n    if \"enum\" in s and not any(_equal(v, e) for e in s[\"enum\"]):\n        return \"not in enum at \" + here\n    if isinstance(v, (int, float)) and not isinstance(v, bool):\n        if (\"minimum\" in s and v < s[\"minimum\"]) or (\"maximum\" in s and v > s[\"maximum\"]):\n            return \"out of range at \" + here\n    if isinstance(v, dict) and \"properties\" in s:\n        for k in s.get(\"required\", []):\n            if k not in v:\n                return 'missing required key \"%s\" at %s' % (k, here)\n        if s.get(\"additionalProperties\") is False and any(k not in s[\"properties\"] for k in v):\n            return \"unexpected key at \" + here\n        for k, sub in s[\"properties\"].items():\n            if k in v:\n                err = check(v[k], sub, (path + \".\" + k) if path else k)\n                if err:\n                    return err\n    if isinstance(v, list) and \"items\" in s:\n        for i, item in enumerate(v):\n            err = check(item, s[\"items\"], \"%s[%d]\" % (path, i))\n            if err:\n                return err\n    return None\n\n\ntry:\n    m = re.search(r\"\\{.*\\}\", str(step_1_output), re.S)\n    if not m:\n        result = \"INVALID_OUTPUT: no JSON object in reply\"\n    else:\n        obj = None\n        for cand in (m.group(0), re.sub(r\",\\s*([}\\]])\", r\"\\1\", m.group(0))):\n            try:\n                obj = json.loads(cand, parse_constant=_no_constants)\n                break\n            except ValueError:\n                continue\n        if obj is None:\n            result = \"INVALID_OUTPUT: not valid JSON\"\n        else:\n            err = check(obj, SCHEMA, \"\")\n            result = (\"INVALID_OUTPUT: schema: \" + err) if err else json.dumps(obj, indent=2)\nexcept Exception:\n    result = \"INVALID_OUTPUT: validation failed\"\n"
+     }
+    ],
+    "tinfoil_api_key": null
+   }
+  }
+ ]
+}

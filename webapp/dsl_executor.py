@@ -176,7 +176,7 @@ def execute_steps(
         step_type = step.get("type")
         try:
             if step_type == "run_python":
-                output = _run_python(step, context, step_outputs)
+                output = _run_python(step, context, step_outputs, tinfoil_api_key)
             elif step_type == "run_llm":
                 output = _run_llm(step, context, step_outputs, tinfoil_api_key)
             else:
@@ -203,7 +203,7 @@ def _fill_template(template: str, context: dict, step_outputs: dict) -> str:
     return template
 
 
-def _run_python(step: dict, context: dict, step_outputs: dict) -> dict:
+def _run_python(step: dict, context: dict, step_outputs: dict, api_key: str | None = None) -> dict:
     """Execute a python script in a restricted namespace."""
     script_name = step.get("script", "")
     scripts = context.get("scripts") or {}
@@ -231,6 +231,23 @@ def _run_python(step: dict, context: dict, step_outputs: dict) -> dict:
         elif input_name in step_outputs:
             namespace[input_name] = step_outputs[input_name]
 
+    # A step that lists `ask` among its inputs may call the model its own step names
+    # (added 2026-12-02 for chunked audits; see _ask below). Such a step runs for minutes, so
+    # it runs WITHOUT the stdout swap below: the swap replaces the standard output of the whole
+    # server process, and held that long it could put another audit's printed result in the
+    # wrong place. Its output is its `result` variable and nothing else, and it is given a
+    # `print` that discards, so nothing it prints lands in the service log or in another
+    # audit's output. Every other Python step runs exactly as before.
+    if "ask" in (step.get("inputs") or []):
+        namespace["ask"] = _ask(step, api_key)
+        namespace["print"] = lambda *args, **kwargs: None
+        try:
+            exec(code, namespace)
+        except Exception:
+            log.exception("Python step execution failed")
+            return {"result": "Script execution failed."}
+        return {"result": str(namespace.get("result", ""))}
+
     # Capture stdout
     old_stdout = sys.stdout
     sys.stdout = captured = io.StringIO()
@@ -256,7 +273,7 @@ def _run_llm(step: dict, context: dict, step_outputs: dict, api_key: str | None)
     prompt_template = step.get("prompt", "")
     # Replica change: the model comes from the plan only (see MODELS above).
     # create_plan has already checked it, so this cannot fail for a stored plan.
-    model = resolve_model(step.get("model"))
+    resolve_model(step.get("model"))
 
     # Per-step constitution is exposed as the {constitution} placeholder.
     llm_context = {**context, "constitution": step.get("constitution") or ""}
@@ -266,16 +283,25 @@ def _run_llm(step: dict, context: dict, step_outputs: dict, api_key: str | None)
     if not effective_key:
         return {"result": f"[LLM call skipped - no API key]\nPrompt would be:\n{prompt}"}
 
-    client = OpenAI(base_url=OPENROUTER_BASE_URL, api_key=effective_key)
-
     # Replica change: a failed call used to be returned as the ordinary result
     # "LLM call failed.", which no stage treats as a failure, so a broken scope
     # check let the audit proceed (fail-open). Let the error propagate instead:
     # execute_steps records the step as an error and the stage fails.
+    return {"result": _call_model(step, prompt, effective_key,
+                                  max(step.get("max_tokens") or 1000, LLM_MIN_MAX_TOKENS))}
+
+
+class BudgetSpent(RuntimeError):
+    """The model used its whole max_tokens before it answered."""
+
+
+def _call_model(step: dict, prompt: str, api_key: str, max_tokens: int) -> str:
+    """One call to the step's model with the step's settings. Returns the reply text; raises if the call fails."""
+    client = OpenAI(base_url=OPENROUTER_BASE_URL, api_key=api_key)
     resp = client.chat.completions.create(
-        model=model,
+        model=resolve_model(step.get("model")),
         messages=[{"role": "user", "content": prompt}],
-        max_tokens=max(step.get("max_tokens") or 1000, LLM_MIN_MAX_TOKENS),
+        max_tokens=max_tokens,
         temperature=step_temperature(step),
         extra_body={**reasoning_body(step_reasoning(step)), **provider_body(step)},
     )
@@ -288,8 +314,49 @@ def _run_llm(step: dict, context: dict, step_outputs: dict, api_key: str | None)
     if not result.strip() and choice.finish_reason == "length":
         details = getattr(resp.usage, "completion_tokens_details", None)
         thought = getattr(details, "reasoning_tokens", None)
-        raise RuntimeError(
+        raise BudgetSpent(
             f"model hit max_tokens before answering (reasoning tokens: {thought}); "
             f"raise the step's max_tokens or lower its reasoning setting"
         )
-    return {"result": result}
+    return result
+
+
+def _ask(step: dict, api_key: str | None):
+    """The `ask` function of a Python step that lists `ask` among its `inputs`.
+
+    ask(prompt) makes one call to the model that this step names, with this step's
+    settings (model, max_tokens, reasoning, temperature, provider), and returns two
+    things: the reply, and a word. With a reply the word is empty. With no reply the
+    reply is "" and the word is one of exactly two: "budget" (the model used its whole
+    max_tokens before it answered) or "failed" (everything else: the provider refused,
+    the call broke, the reply was empty, there is no API key). It never raises.
+
+    Deliberate, do not "improve":
+    - Two fixed words and nothing else come back: no error text, no token counts, no
+      cost. RULE NUMBER ONE. The two words had Nick's explicit go (2026-12-01), so that
+      a chunked audit's own record can say why a reader failed. The exception itself
+      goes to the service journal, as for a failed LLM step.
+    - The budget sent is the step's max_tokens exactly, the number both parties signed.
+      The service floor LLM_MIN_MAX_TOKENS applies to LLM steps only: plan code checks
+      beforehand that prompt plus budget fit the model, and a raised budget would undo it.
+    - No new step type and no new plan field. The step asks through the existing
+      `inputs` list, so the Step models (here and in the CLI) and every plan hash stay
+      as they were. A Python step that does not list `ask` gets no function.
+    - The model is still the plan's only: ask cannot name another model.
+    """
+    def ask(prompt):
+        try:
+            key = TINFOIL_API_KEY or api_key
+            if not key:
+                raise RuntimeError("no API key")
+            reply = _call_model(step, str(prompt), key, step.get("max_tokens") or 1000)
+            if not reply.strip():
+                raise RuntimeError("the model returned an empty reply")
+            return reply, ""
+        except BudgetSpent:
+            log.exception("ask: the model ran out of budget")
+            return "", "budget"
+        except Exception:
+            log.exception("ask: the model call failed")
+            return "", "failed"
+    return ask

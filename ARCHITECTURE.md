@@ -59,7 +59,14 @@ Fixed by the server (`api_server.py`, `dsl_executor.py`):
   table are closed frontier models that Tinfoil does not serve, kept for red-team comparison only;
   a plan naming one cannot run on the production path (`harness/EXTENDING.md`, "Which model"). `run_python`: inline code or
   a named script, run with full builtins in the server process, seeing `data1`, `data2` and prior step
-  outputs; whatever it assigns to `result` is the step output.
+  outputs; whatever it assigns to `result` is the step output. A Python step that lists `ask` among
+  its `inputs` and names a `model:` may call that model: `ask(prompt)` makes one call with the
+  step's own settings and returns the reply, or no reply and one of two fixed words, `budget` (the
+  model used its whole `max_tokens` before answering) or `failed` (anything else). Such a step's
+  model is checked at plan creation like an LLM step's, it is sent exactly the step's `max_tokens`,
+  and it runs without the capture of printed output (its output is `result` only). This is the one
+  thing the box learned for chunked audits (2026-12-02); how the data is cut, who reads what and
+  when a discussion stops are all plan code (`harness/EXTENDING.md`, "Chunked audits").
 - Data is one string per party, held in memory. Plans vanish on restart.
 - Stage failure rule: any step raised, or its output starts with `INVALID`.
 - Appeal: after an input-stage failure a party may resubmit its data and re-run the input stage.
@@ -171,6 +178,11 @@ it is on the to-do list. Known so far:
 - Failure detail. A blocked run shows which stage failed, the titles of the failed steps and, for a
   filter refusal, which part of the schema the reply broke.
 - Service log. Exception text and reasoning-token counts are written to the server's journal.
+  A model call made by plan code through `ask` adds one such entry for every call that fails.
+- Why a call failed, to plan code. `ask` tells the plan's own code why there is no reply, in one of
+  two fixed words, `budget` or `failed` (Nick's explicit go, 2026-12-01). The words go to the signed
+  plan's code and no further by themselves; a plan that writes them into a step output sends them
+  out with it (see "Results address" below).
 - Appeal summary. The box writes a model-generated summary line into the ledger, outside any plan step.
 - Missing key. With no API key a model step returns its prompt, data included, as a successful output.
 - Timing and sizes. How long each stage took and how large each request and reply was are visible.

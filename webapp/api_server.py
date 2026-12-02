@@ -111,8 +111,11 @@ def create_plan(req: CreatePlanRequest):
     """Create a new audit plan. Returns the plan ID and hash."""
     # Replica change: every LLM step must name a model this box serves. Refuse
     # here, before anyone signs, rather than fail the stage at run time.
+    # The same holds for a Python step that lists `ask` among its inputs: it may call
+    # the model it names (dsl_executor._ask). A Python step that does not list `ask` is
+    # not looked at, whatever its `model:` says, as before.
     for i, s in enumerate(req.steps):
-        if s.type == "run_llm":
+        if s.type == "run_llm" or (s.type == "run_python" and "ask" in (s.inputs or [])):
             try:
                 resolve_model(s.model)
             except ValueError as e:
