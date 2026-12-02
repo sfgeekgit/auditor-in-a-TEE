@@ -18,6 +18,10 @@ try:
     reports = [{"n": piece["n"], "where": piece["where"], "status": "read" if status == "ok" else status, "report": reply,
                 **({"tries": tries} if tries > 1 else {})}       # how many times the call was made, when more than once
                for piece, (reply, status, tries) in zip(pieces, replies)]
+    if S["read"] == "passages":      # each copied passage is looked up in the piece and marked as found or not
+        for piece, r in zip(pieces, reports):
+            if r["status"] == "read":
+                r["report"] = mark_passages(r["report"], piece["text"])
     if S["recombine"] == "rule":
         for r in reports:
             if r["status"] == "read" and answer_of(r["report"], S["schema"]) is None:

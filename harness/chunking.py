@@ -67,6 +67,10 @@ OPTIONS = {
                      "says": "each reader does the task that the test's author wrote in reader_task.txt"},
         "answer": {"needs": ["pieces"], "gives": ["words", "answers"],
                    "says": "each reader answers the whole audit for its piece alone, in the audit's own answer format"},
+        "passages": {"needs": ["pieces"], "gives": ["words"],
+                     "says": "each reader copies out, word for word, the passages that matter most; each copy is checked against the piece"},
+        "summary": {"needs": ["pieces"], "gives": ["words"],
+                    "says": "each reader retells its whole piece in fewer words"},
     },
     "recombine": {
         "final reader": {"needs": ["words"], "gives": [],
@@ -82,10 +86,13 @@ STEPS = ["split", "read", "recombine"]
 # The settings. `of` lists the options a setting belongs to as (step, option); None means every mix.
 # A setting given for a mix that does not use it is an error, not ignored, so that nobody believes it
 # is in effect.
-# A setting is a whole number with `low` and `high`, or one of `choices`. `default` None means required.
+# A setting is a whole number with `low` and `high`, or one of `choices`, or a `share` (a number above 0
+# and below 1). `default` None means required.
 SETTINGS = {
     "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
               "says": "the largest size of a piece, in characters; required, no default"},
+    "keep": {"of": [("read", "passages"), ("read", "summary")], "default": 0.1, "share": True,
+             "says": "the share of its piece that a reader hands forward, above 0 and below 1; default 0.1 (a request, not enforced)"},
     "rounds": {"of": [("recombine", "discussion")], "default": 10, "low": 1, "high": 50,
                "says": "the largest number of rounds of a group chat, 1 to 50; default 10 (a chat may end before it)"},
     "agreement": {"of": [("read", "own task")], "default": "shown", "choices": ["shown", "hidden"],
@@ -202,6 +209,14 @@ def read_method(folder):
             if values[name] not in s["choices"]:
                 return f"chunking.txt line {at[name]}: {name} = {values[name]} must be {' or '.join(s['choices'])}"
             continue
+        if "share" in s:
+            try:
+                method[name] = float(values[name])
+            except ValueError:
+                method[name] = 0
+            if not 0 < method[name] < 1:
+                return f"chunking.txt line {at[name]}: {name} = {values[name]} must be a number above 0 and below 1"
+            continue
         try:
             method[name] = int(values[name])
         except ValueError:
@@ -281,6 +296,7 @@ def settings(method, model_window, max_tokens, texts):
     return {"split": method["split"], "read": method["read"], "recombine": method["recombine"],
             "piece": method.get("piece"), "overlap": 0, "boundary": None,
             "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS, "retries": method.get("retries", 0),
+            "keep": method.get("keep", 0.1),
             "agreement_shown": method.get("agreement", "shown") == "shown",
             "window": model_window, "max_tokens": max_tokens, "frame_tokens": FRAME_TOKENS, "at_once": READERS_AT_ONCE,
             "agreement": texts["agreement"], "hints": texts["hints"], "output_instructions": texts["output_instructions"],
@@ -323,10 +339,16 @@ def check_sizes(method, cases, windows, max_tokens, texts):
     Returns (one line naming a prompt that does not fit, or None; the numbers the intake prints)."""
     smallest = min(windows, key=windows.get)
     S = settings(method, windows[smallest], max_tokens, texts)
-    counts = {}
+    counts, size = {}, 0
     for case, data in cases.items():
         pieces = split_data(S, data)
         counts[case] = len(pieces)
+        # On paper: what the final reader would hold if every reader wrote as much as the wording asks.
+        # For passages and summary that is the share `keep` of the piece; for the others a fixed number.
+        if method["recombine"] != "rule":
+            paper = [{"n": p["n"], "where": p["where"], "status": "read",
+                      "report": "x" * (int(len(p["text"]) * method["keep"]) if "keep" in method else REPORT_CHARS)} for p in pieces]
+            size = max(size, len(common["final_prompt"](S, paper).encode("utf-8", "replace")))
         for piece in pieces:
             prompt = common["reader_prompt"](S, piece, len(pieces))
             if not common["fits"](S, prompt):
@@ -337,12 +359,9 @@ def check_sizes(method, cases, windows, max_tokens, texts):
                 return (f"{case}: the prompt of the reader of piece {piece['n']} of {len(pieces)} ({piece['where']}) is "
                         f"{size} bytes and does not fit {smallest} (window {windows[smallest]} tokens, budget {max_tokens}; "
                         f"a prompt may have {windows[smallest] - max_tokens - FRAME_TOKENS} bytes). {advice}"), None
-    # On paper: would the reports fit the final reader if every reader wrote as much as the wording asks?
-    # With recombine = rule there is no final reader, and so nothing to estimate for one.
+    # Would the reports fit the final reader, on paper? With recombine = rule there is no final reader,
+    # and so nothing to estimate for one. The chat is left out: it ends by itself before the room is used up.
     most = max(counts.values(), default=0)
-    paper = [{"n": n, "where": "source lines 100000 to 100999", "status": "read", "report": "x" * REPORT_CHARS}
-             for n in range(1, most + 1)]
-    size = len(common["final_prompt"](S, paper).encode("utf-8", "replace")) if method["recombine"] != "rule" else 0
     room = windows[smallest] - max_tokens - FRAME_TOKENS
     warning = None if size <= room else (
         "WARNING: if every reader hands forward as much as it is asked to, the final reader cannot hold it "

@@ -168,6 +168,34 @@ the largest case make, and the largest number of model calls the run will make.
 - **Settings.** None.
 - **How well it works.** Not measured yet.
 
+### `passages`
+
+- **What it does.** The reader is asked to copy out, word for word, the passages of its piece that
+  matter most for the audit, for or against, up to about the share `keep` of its piece, with a
+  line of three dashes between passages. The code then looks for each passage in the piece, taking
+  no account of differences in white space, and writes under it `[found word for word in the
+  piece]` or `[NOT found word for word in the piece]`. Nothing is removed or corrected.
+- **What the final reader ends up seeing.** Quotations chosen by a model, each marked as found or
+  not, and a sentence that says what the marks mean.
+- **What it can lose by construction.** What no reader copied never reaches the final reader. The
+  share is a request to the model and is not enforced: a reader may copy more, or much less. A
+  passage that the reader shortened, corrected or wrapped in its own words is marked as not found,
+  even if it is nearly right.
+- **Settings.** `keep`: the share of its piece that a reader hands forward, a number above 0 and
+  below 1. Default 0.1.
+- **How well it works.** Not measured yet.
+
+### `summary`
+
+- **What it does.** The reader retells its whole piece in about the share `keep` of its length,
+  keeping what could matter for the audit: who did what, when, and the identifiers, versions and
+  numbers as written. It is asked to cover the whole piece, not only what looks suspicious.
+- **What the final reader ends up seeing.** A retelling of every piece, not original text.
+- **What it can lose by construction.** Everything the retelling leaves out or gets wrong, and
+  nothing marks which that is. The share is a request to the model and is not enforced.
+- **Settings.** `keep`, as for `passages`. Default 0.1.
+- **How well it works.** Not measured yet.
+
 ### `answer`
 
 - **What it does.** Each reader answers the whole audit for its piece alone, in the audit's own
@@ -468,9 +496,12 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
   reader's prompt. If the reports
   together do not fit, the case ends with "too large for the final reader" and nothing is released.
   Nothing is ever cut to make it fit.
-- **The warning.** How much readers will write is not known before they write. If the reports would
-  not fit the final reader on paper (every reader writing as much as it is asked to), the intake
-  prints a warning and goes on, because readers often write less.
+- **The warning.** How much readers will write is not known before they write. The wording asks for
+  a size: about 400 words for `findings`, the share `keep` for `passages` and `summary`, about 150
+  words for a message in a chat. For `answer` and `own task` it asks for none, and the estimate
+  takes a report as 3,000 characters, which is a guess. If the reports would not fit the final
+  reader on paper (every reader writing as much as it is asked to), the intake prints a warning
+  and goes on, because readers often write less.
 
 ## What this release cannot do
 

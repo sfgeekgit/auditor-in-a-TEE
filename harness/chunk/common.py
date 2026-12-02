@@ -37,6 +37,9 @@ WHAT = {   # the sentence that tells the final reader what kind of thing the rea
     "findings": "Each reader reported what its piece shows.",
     "own task": "Each reader was given a task written by the author of this audit. What each reader wrote is below.",
     "answer": "Each reader answered the audit for its piece alone.",
+    "passages": ("Each reader was asked to copy out, word for word, the passages of its piece that matter most. "
+                 "Under each passage the audit software says whether it found that passage word for word in the piece."),
+    "summary": "Each reader retold its piece in fewer words.",
 }
 
 
@@ -68,7 +71,22 @@ def reader_prompt(S, piece, count):
     """A reader's first prompt: the start, then the task of this way of reading. With `read = own task`
     the task is the author's own text (reader_task.txt), word for word, under a heading that says so."""
     return reader_start(S, piece, count) + fill(S["wording"]["task"], {
-        "TASK": S["task"], "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n")})
+        "TASK": S["task"], "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n"),
+        "KEEP_PERCENT": "%g" % (S["keep"] * 100)})
+
+
+def mark_passages(report, piece):
+    """read = passages: the reader's report with a line under each passage that says whether the passage
+    stands word for word in the piece. Passages are what the reader put between lines of three dashes.
+    Differences in white space (line breaks, indents) are not counted. So the final reader sees
+    quotations chosen by a model, each marked as found or not. Nothing is removed or corrected."""
+    squeeze = lambda text: " ".join(text.split())
+    if squeeze(report).startswith("Nothing relevant in this piece"):
+        return report
+    source = squeeze(piece)
+    passages = [p.strip("\n") for p in re.split(r"(?m)^[ \t]*-{3,}[ \t]*$", report) if p.strip()]
+    return "\n---\n".join(p + ("\n[found word for word in the piece]" if squeeze(p) in source
+                                 else "\n[NOT found word for word in the piece]") for p in passages)
 
 
 def answer_of(reply, schema):

@@ -951,6 +951,45 @@ check("retries must be a whole number from 0 to 3, and belongs to every mix",
       says(MIX + "retries = 4\n") == "chunking.txt line 5: retries = 4 must be a whole number, from 0 to 3" and says(RULE + "retries = 2\n") is None)
 
 # ======================================================================================
+# Passages and summary (spec 6.3, the setting keep)
+# ======================================================================================
+PASSAGES = "split = consecutive\npiece = 2000\nread = passages\nrecombine = final reader\n"
+source = "### REC-0001\nThe board approved model version 6\n    on 2026-03-02, after review.\n\n" + paragraphs(8, start=2)
+f = folder("passages", PASSAGES + "keep = 0.25\n", cases={"case_a": source})
+def copier(kind, n, prompt):
+    if kind == "final":
+        return ANSWER
+    if n == 1:
+        return ("The board approved model version 6 on 2026-03-02, after review.\n---\n"
+                "The board rejected model version 6.\n\n---\n### REC-0002")
+    return "Nothing relevant in this piece."
+model = Model(copier)
+reply = box(plan_for(f), source, model)
+report = json.loads(step_output(reply, "Readers", plan_for(f)))["reports"][0]["report"]
+check("passages: a passage that is in the piece is marked as found, also when its line breaks differ",
+      "The board approved model version 6 on 2026-03-02, after review.\n[found word for word in the piece]" in report
+      and "### REC-0002\n[found word for word in the piece]" in report)
+check("...one that is not in the piece is marked as not found, and nothing is removed",
+      "The board rejected model version 6.\n[NOT found word for word in the piece]" in report and report.count("---") == 2)
+check("...the marks reach the final reader, who is told what they are; a reader with nothing to copy is left as it is",
+      "[NOT found word for word in the piece]" in model.prompts("final")[0] and "Under each passage the audit software says" in model.prompts("final")[0]
+      and model.prompts("final")[0].count("Nothing relevant in this piece.") >= 1 and "Nothing relevant in this piece.\n[" not in model.prompts("final")[0])
+check("...the readers are asked for the share the folder gives", all("Copy at most about 25 percent of your piece." in p for p in model.prompts("reader")))
+f = folder("summary", PASSAGES.replace("passages", "summary"))
+model = Model()
+reply = box(plan_for(f), (f / "bundles" / "case_a.md").read_text(), model)
+check("summary: the readers are asked to retell the whole piece in the default share, and the final reader is told it sees retellings",
+      all("Use about 10 percent of the length of your piece." in p and "Cover the whole piece" in p for p in model.prompts("reader"))
+      and "Each reader retold its piece in fewer words." in model.prompts("final")[0] and reply["status"] == "completed")
+check("keep must be a number above 0 and below 1, and belongs to passages and summary only",
+      says(PASSAGES + "keep = 1\n") == "chunking.txt line 5: keep = 1 must be a number above 0 and below 1"
+      and says(PASSAGES + "keep = lots\n") == "chunking.txt line 5: keep = lots must be a number above 0 and below 1"
+      and says(MIX + "keep = 0.2\n") == "chunking.txt line 5: keep belongs to read = passages and read = summary, not to read = findings")
+err, m, texts, numbers = bi.chunking_of(folder("summary-big", PASSAGES.replace("passages", "summary") + "keep = 0.9\n", cases={"case_a": paragraphs(60)}), "tiny-20k", BUDGET)
+check("the warning's estimate for passages and summary is the share keep of each piece", err is None and numbers["warning"] is not None
+      and bi.chunking_of(folder("summary-small", PASSAGES.replace("passages", "summary") + "keep = 0.05\n", cases={"case_a": paragraphs(60)}), "tiny-20k", BUDGET)[3]["warning"] is None)
+
+# ======================================================================================
 # The plan (spec 9.1, 12.5)
 # ======================================================================================
 fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))

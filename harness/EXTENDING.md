@@ -750,7 +750,8 @@ is refused before any paid call, naming the line. The check does not judge wheth
 Built so far: `split = consecutive` and `split = files` (a case handed over already in pieces);
 `read = findings`, `read = own task` (the author's own
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
-`read = answer`; `recombine = final reader`, `recombine = discussion` (the group chat, with the
+`read = answer`, `read = passages` and `read = summary` (both with the setting `keep`);
+`recombine = final reader`, `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
 by fixed rules, the `combine <field>` lines); the setting `piece`; and `retries`, which belongs to
 every mix. The fit check refuses
@@ -864,6 +865,16 @@ marker can turn up in the data), and cutting a file that is too large (the autho
 exactly these pieces; changing them quietly would test something the author did not write, so
 the folder is refused, naming the case, the file and the model).
 
+**Passages and summary** (`read = passages`, `read = summary`, both with `keep`, the share of its
+piece that a reader is asked to hand forward, default 0.1). The share is a request in the wording
+and is not enforced. For `passages` the `Readers` step looks each copied passage up in the piece
+(`mark_passages` in `common.py`: passages are what stands between lines of three dashes, and
+differences in white space are not counted) and writes under it `[found word for word in the
+piece]` or `[NOT found word for word in the piece]`. Nothing is removed: the final reader sees
+quotations chosen by a model, each marked. Deliberately not there: passages copied by code from
+line ranges that the reader names, which would enforce the share and make a wrong quotation
+impossible; reopen that when the traces show many passages marked as not found.
+
 **A second try for a failed call** (`retries`, 0 to 3, default 0). With it, a model call made by
 plan code that failed or ran out of budget is made again, up to that many more times (`call` in
 `common.py`, so it holds for every reader, every turn of a chat and the final reader; not for the
@@ -926,7 +937,7 @@ rules that look inside a list, counting a thing once when it turns up in several
 weighing of pieces.
 
 **The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `read_own.txt`,
-`read_answer.txt`, `discuss.txt`, `final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
+`read_answer.txt`, `read_passages.txt`, `read_summary.txt`, `discuss.txt`, `final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
 change of wording can change results, so note each change here with its date. 2026-12-02: first
 wording, as drafted in section 19 of the spec.
 
