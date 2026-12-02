@@ -750,7 +750,8 @@ is refused before any paid call, naming the line. The check does not judge wheth
 Built so far: `split = consecutive` and `split = files` (a case handed over already in pieces);
 `read = findings`, `read = own task` (the author's own
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
-`read = answer`, `read = passages` and `read = summary` (both with the setting `keep`);
+`read = answer`, `read = passages` and `read = summary` (both with the setting `keep`), and
+`read = notes` (running notes);
 `recombine = final reader`, `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
 by fixed rules, the `combine <field>` lines); the settings `piece`, `overlap` and `boundary` (for `consecutive`) and `shared` (a file every
@@ -792,8 +793,8 @@ one chunked batch loads the shared key about as much as four ordinary batches, a
 keeps up to four calls open on each of seven models, and whether the credit reserve holds for
 that is not known (watch the first chunked sweep, lower the constant if calls are refused; "one
 sweep at a time" stands). `FRAME_TOKENS = 200`, the size rule's allowance for what a provider
-adds around a message. `REPORT_CHARS = 3000` and `MESSAGE_CHARS = 1000`, what the wording asks a
-reader to write in a report and in a chat message, used only for the estimate before a run and
+adds around a message. `REPORT_CHARS = 3000`, `NOTES_CHARS = 10000` and `MESSAGE_CHARS = 1000`, what the
+wording asks a reader to write in a report, in the running notes and in a chat message, used only for the estimate before a run and
 for deciding when a chat is full; if a wording file changes the number of words it asks for,
 change the constant with it.
 
@@ -894,6 +895,17 @@ quotations chosen by a model, each marked. Deliberately not there: passages copi
 line ranges that the reader names, which would enforce the share and make a wrong quotation
 impossible; reopen that when the traces show many passages marked as not found.
 
+**Running notes** (`read = notes`). The readers run one after another, in the order of the pieces
+(`chunk/read.py`): each prompt holds the notes as the reader before left them, and the reply is
+the new notes. The report of a piece in the `Readers` output is the notes as rewritten after that
+piece, so every revision is kept and shows in the trace; the notes that go forward are the last
+revision that exists, and the final reader is shown them once, under one heading. A reader that
+fails passes the notes on unchanged and its piece is named as not read. Before the run the size
+check is made without the notes, which do not exist yet; inside the box each reader's prompt is
+checked with them, and one that does not pass makes that piece not read (`too large`). It needs
+the pieces in order, which is what the fit check's `in order` is for. `NOTES_CHARS = 10000` is
+what the wording asks the notes to stay under, for the estimate before a run.
+
 **A second try for a failed call** (`retries`, 0 to 3, default 0). With it, a model call made by
 plan code that failed or ran out of budget is made again, up to that many more times (`call` in
 `common.py`, so it holds for every reader, every turn of a chat and the final reader; not for the
@@ -956,7 +968,7 @@ rules that look inside a list, counting a thing once when it turns up in several
 weighing of pieces.
 
 **The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `read_own.txt`,
-`read_answer.txt`, `read_passages.txt`, `read_summary.txt`, `discuss.txt`, `final.txt` so far), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
+`read_answer.txt`, `read_passages.txt`, `read_summary.txt`, `read_notes.txt`, `discuss.txt`, `final.txt`), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
 change of wording can change results, so note each change here with its date. 2026-12-02: first
 wording, as drafted in section 19 of the spec.
 

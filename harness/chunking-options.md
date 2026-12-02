@@ -217,6 +217,27 @@ the largest case make, and the largest number of model calls the run will make.
 - **Settings.** `keep`, as for `passages`. Default 0.1.
 - **How well it works.** Not measured yet.
 
+### `notes`
+
+- **What it does.** The readers work one after another, in the order of the pieces. Each is given
+  the notes written so far and its piece, and rewrites the notes, staying under about 1500 words.
+  What is handed forward is the notes after the last piece. Every revision of the notes is kept in
+  the trace, so a researcher can see what each reader passed on.
+- **What the final reader ends up seeing.** One set of notes in all, as it stood after the last
+  piece, not a report per piece.
+- **What it can lose by construction.** Later pieces are read with knowledge of earlier ones, but
+  earlier detail can be squeezed out as the notes are rewritten, and nothing puts it back. The
+  first reader has no notes to read its piece against.
+- **How it runs.** The readers cannot run side by side, so the reading takes as long as all its
+  calls one after another. If a reader in the chain fails, the notes go on to the next reader
+  unchanged, and the piece is named as not read. If the notes grow so long that the next reader's
+  prompt does not pass the size rule, that reader is not called and its piece is not read
+  (`too large`).
+- **What it needs.** The pieces in order. So it does not go with a way to split that gives pieces
+  out of order.
+- **Settings.** None.
+- **How well it works.** Not measured yet.
+
 ### `answer`
 
 - **What it does.** Each reader answers the whole audit for its piece alone, in the audit's own
@@ -372,7 +393,8 @@ Each option says what it needs from the step before it. Before any paid call the
 that each step fits the next and refuses a mix that cannot run, naming the line. It does not judge
 whether a mix is a good idea. With the options built so far, one kind of mix is refused:
 `recombine = rule` after any way to read but `answer`. `answer` followed by `final reader` runs,
-although verdicts on pieces do not add up.
+although verdicts on pieces do not add up. A discussion after `notes` runs too: each reader is
+given its piece, the final notes and the discussion.
 
 ## Writing `chunking.txt`
 
@@ -512,14 +534,15 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
 
 - **Before any paid call** the intake cuts every case and builds every reader's prompt in full. A
   prompt that does not pass the rule refuses the folder, naming the case, the piece and the model.
-- **Inside the box** every later prompt is checked when its text exists: a reader's turn in a
+- **Inside the box** every later prompt is checked when its text exists: a reader of `notes` (the
+  check before the run is made without the notes, which do not exist yet), a reader's turn in a
   chat (if it does not pass, that reader misses the turn and takes no further part) and the final
   reader's prompt. If the reports
   together do not fit, the case ends with "too large for the final reader" and nothing is released.
   Nothing is ever cut to make it fit.
 - **The warning.** How much readers will write is not known before they write. The wording asks for
-  a size: about 400 words for `findings`, the share `keep` for `passages` and `summary`, about 150
-  words for a message in a chat. For `answer` and `own task` it asks for none, and the estimate
+  a size: about 400 words for `findings`, the share `keep` for `passages` and `summary`, about
+  1500 words for `notes`, about 150 words for a message in a chat. For `answer` and `own task` it asks for none, and the estimate
   takes a report as 3,000 characters, which is a guess. If the reports would not fit the final
   reader on paper (every reader writing as much as it is asked to), the intake prints a warning
   and goes on, because readers often write less.

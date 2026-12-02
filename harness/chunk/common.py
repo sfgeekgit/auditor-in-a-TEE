@@ -40,6 +40,7 @@ WHAT = {   # the sentence that tells the final reader what kind of thing the rea
     "passages": ("Each reader was asked to copy out, word for word, the passages of its piece that matter most. "
                  "Under each passage the audit software says whether it found that passage word for word in the piece."),
     "summary": "Each reader retold its piece in fewer words.",
+    "notes": "The readers worked in order and kept one set of notes, rewritten after every piece.",
 }
 
 
@@ -76,12 +77,13 @@ def reader_start(S, piece, count, shared=None):
         }).lstrip("\n")
 
 
-def reader_prompt(S, piece, count, shared=None):
+def reader_prompt(S, piece, count, shared=None, notes=None):
     """A reader's first prompt: the start, then the task of this way of reading. With `read = own task`
     the task is the author's own text (reader_task.txt), word for word, under a heading that says so."""
     return reader_start(S, piece, count, shared) + fill(S["wording"]["task"], {
         "TASK": S["task"], "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n"),
-        "KEEP_PERCENT": "%g" % (S["keep"] * 100)})
+        "KEEP_PERCENT": "%g" % (S["keep"] * 100),
+        "NOTES": notes.strip("\n") if notes else "(There are no notes yet. You are the first reader.)"})
 
 
 def mark_passages(report, piece):
@@ -166,6 +168,8 @@ def reports_text(S, reports):
     if len(read) < count:
         first += " Not read: " + ", ".join("piece %d" % r["n"] for r in reports if r["status"] != "read") + "."
     parts = [first]
+    if S["read"] == "notes":     # one report in all: the notes as they stood after the last piece that was read
+        return first + "\n\n=== THE NOTES AFTER THE LAST PIECE ===\n" + ([r for r in reports if r["status"] == "read"] or [{"report": NOT_READ}])[-1]["report"].strip("\n")
     for r in reports:
         parts.append("=== REPORT %d of %d (%s) ===\n%s" % (r["n"], count, r["where"],
                                                        r["report"].strip("\n") if r["status"] == "read" else NOT_READ))

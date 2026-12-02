@@ -1081,6 +1081,55 @@ check("a plan with overlap and boundary carries both into the box, and the reade
       and reply["status"] == "completed" and len(model.prompts("reader")) == len(pieces_of(records, 2000, overlap=400, boundary="### ")))
 
 # ======================================================================================
+# Running notes (spec 6.3, 7.4, 10.2: read = notes)
+# ======================================================================================
+NOTES = "split = consecutive\npiece = 2000\nread = notes\nrecombine = final reader\n"
+f = folder("notes", NOTES, cases={"case_a": paragraphs(20)})
+err, notes_method, texts, numbers = bi.chunking_of(f, "small-40k", BUDGET)
+notes_plan = plan_for(f)
+def note_taker(kind, n, prompt):
+    if kind == "final":
+        return ANSWER
+    if n == 3:
+        return ("", "failed")
+    before = re.search(r"notes as they stand before your piece:\n\n(.*)\n\nYOUR TASK", prompt, re.S).group(1)
+    return (before + "\n" if not before.startswith("(There are no notes yet") else "") + f"Note from piece {n}."
+model = Model(note_taker)
+reply = box(notes_plan, (f / "bundles" / "case_a.md").read_text(), model)
+reports = json.loads(step_output(reply, "Readers", notes_plan))["reports"]
+check("notes: the calls are made one after another, in the order of the pieces", [n for k, n, p in model.calls if k == "reader"] == [1, 2, 3, 4, 5] and model.most_open == 1)
+check("...the first reader is told there are no notes yet, and each later prompt holds the notes of the call before",
+      "(There are no notes yet. You are the first reader.)" in model.prompts("reader", 1)[0]
+      and "before your piece:\n\nNote from piece 1.\n\nYOUR TASK" in model.prompts("reader", 2)[0]
+      and "before your piece:\n\nNote from piece 1.\nNote from piece 2.\n\nYOUR TASK" in model.prompts("reader", 3)[0])
+check("...a failed call passes the notes on unchanged, and its piece is not read",
+      "before your piece:\n\nNote from piece 1.\nNote from piece 2.\n\nYOUR TASK" in model.prompts("reader", 4)[0]
+      and (reports[2]["status"], reports[2]["report"]) == ("failed", None))
+check("...every revision of the notes is in the output", [r["report"] for r in reports] == [
+      "Note from piece 1.", "Note from piece 1.\nNote from piece 2.", None, "Note from piece 1.\nNote from piece 2.\nNote from piece 4.",
+      "Note from piece 1.\nNote from piece 2.\nNote from piece 4.\nNote from piece 5."])
+final = model.prompts("final")[0]
+check("...the final reader is given the notes after the last piece, once, with the first line naming the piece not read",
+      "5 pieces. 4 were read. Not read: piece 3.\n\n=== THE NOTES AFTER THE LAST PIECE ===\nNote from piece 1.\nNote from piece 2.\nNote from piece 4.\nNote from piece 5.\n" in final
+      and final.count("Note from piece 1.") == 1 and "The readers worked in order and kept one set of notes" in final and reply["status"] == "completed")
+line, words, trace = intake_reads(reply, notes_method, "notes")
+check("...the case is partial and the trace keeps every revision",
+      line["coverage"]["not_read"] == {"3": "failed"} and trace.count("Note from piece 1.") == 4 and "each entry is the notes as that reader rewrote them" in trace)
+def long_notes(kind, n, prompt):
+    return ANSWER if kind == "final" else ("Short notes." if n != 2 else "A very long note. " * 1100)
+model = Model(long_notes)
+reply = box(plan_for(f, "tiny-20k"), (f / "bundles" / "case_a.md").read_text(), model)
+reports = json.loads(step_output(reply, "Readers", notes_plan))["reports"]
+check("notes too long for the next reader make that piece not read, with the reason too large, and no call is made for it",
+      reports[2]["status"] == "too large" and model.prompts("reader", 3) == [])
+fd = folder("notes-chat", NOTES.replace("final reader", "discussion") + "rounds = 2\n", cases={"case_a": paragraphs(12)})
+model = Model(lambda kind, n, prompt: ANSWER if kind == "final" else ("NOTHING" if kind == "turn" else f"Notes up to piece {n}."))
+reply = box(plan_for(fd), (fd / "bundles" / "case_a.md").read_text(), model)
+check("a discussion after notes runs: each reader is given its piece and the final notes",
+      reply["status"] == "completed" and len(model.prompts("turn")) == 3
+      and all("=== THE NOTES AFTER THE LAST PIECE ===\nNotes up to piece 3." in p and "Notes up to piece 1." not in p for p in model.prompts("turn")))
+
+# ======================================================================================
 # The plan (spec 9.1, 12.5)
 # ======================================================================================
 fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))

@@ -46,6 +46,7 @@ FRAME_TOKENS = 200
 # changes the number of words it asks for, change the matching number here.
 REPORT_CHARS = 3000        # about 400 words (read_findings.txt); for `own task` the same number is a plain guess
 MESSAGE_CHARS = 1000       # about 150 words (discuss.txt): one message in a group chat. Decides when a chat is "full".
+NOTES_CHARS = 10000        # about 1500 words (read_notes.txt): the running notes
 
 # The options. Each says what it needs from the step before it and what it gives to the step after
 # it, in four words: "pieces" (one text per piece), "in order" (the pieces follow the order of the
@@ -71,6 +72,8 @@ OPTIONS = {
                      "says": "each reader copies out, word for word, the passages that matter most; each copy is checked against the piece"},
         "summary": {"needs": ["pieces"], "gives": ["words"],
                     "says": "each reader retells its whole piece in fewer words"},
+        "notes": {"needs": ["pieces", "in order"], "gives": ["words"],
+                  "says": "the readers work one after another and keep one set of notes, rewritten after every piece"},
     },
     "recombine": {
         "final reader": {"needs": ["words"], "gives": [],
@@ -366,8 +369,9 @@ def check_sizes(method, cases, windows, max_tokens, texts):
         # On paper: what the final reader would hold if every reader wrote as much as the wording asks.
         # For passages and summary that is the share `keep` of the piece; for the others a fixed number.
         if method["recombine"] != "rule":
-            paper = [{"n": p["n"], "where": p["where"], "status": "read",
-                      "report": "x" * (int(len(p["text"]) * method["keep"]) if "keep" in method else REPORT_CHARS)} for p in pieces]
+            asked = lambda p: (int(len(p["text"]) * method["keep"]) if "keep" in method
+                               else NOTES_CHARS if method["read"] == "notes" else REPORT_CHARS)
+            paper = [{"n": p["n"], "where": p["where"], "status": "read", "report": "x" * asked(p)} for p in pieces]
             size = max(size, len(common["final_prompt"](S, paper).encode("utf-8", "replace")))
         for piece in pieces:
             prompt = common["reader_prompt"](S, piece, len(pieces), shared)
@@ -526,6 +530,8 @@ def write_trace(path, case, model, method, trace, released, error):
     out += [f"  piece {r['n']}: {r['where']}, {sizes.get(r['n'], '?')} characters" for r in reports]
     out += [f"  given to every reader beside its piece: {p['where']}, {len(p['text'])} characters" for p in split if p["n"] == 0]
     out += ["", "=" * 78, "WHAT EACH READER HANDED FORWARD", ""]
+    if method["read"] == "notes":
+        out += ["(read = notes: each entry is the notes as that reader rewrote them. The last one that exists is what went forward.)", ""]
     for r in reports:
         out += [f"--- piece {r['n']} ({r['where']}): {r['status']}{tried(r)} ---",
                 (r["report"] or r.get("reply") or "(no report)").strip("\n"), ""]
