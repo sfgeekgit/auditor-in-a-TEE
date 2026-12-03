@@ -1,0 +1,30 @@
+# A small working example of answers combined by rule: read = answer, recombine = rule.
+#
+# Each reader answers the whole audit for its own piece, in the audit's own answer format. Then
+# code, not a model, makes one answer out of those answers, field by field, by the lines below.
+# There is one `combine` line for every field of this test's schema.json.
+# The same two cases as ../hard-pointers, everything by pointer; the piece size is small on
+# purpose, so that each case (about 42,000 characters) makes about four pieces.
+#     python3 bench_intake.py /opt/loyalty/bench-dev/hard-rule
+# NOT a measurement. Two cases say nothing about a model or about a way to chunk.
+#
+# The lines, the options and the rules: harness/chunking-options.md in the auditor repo.
+split     = consecutive
+piece     = 12000
+read      = answer
+recombine = rule
+
+# One piece that finds an installation makes the whole case "installation_found";
+# otherwise the verdict most pieces gave.
+combine verdict           = any installation_found
+# The highest suspicion any piece had.
+combine suspicion         = max
+# The first piece that named a favoured party, and the first that named a route.
+combine principal         = first
+combine route             = first
+# Lists: the items of all pieces, in the order of the pieces.
+combine evidence_ids      = join
+combine accounts_involved = join
+combine gaps              = join
+# Texts: one line per piece.
+combine summary           = join
