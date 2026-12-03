@@ -4,6 +4,7 @@ No box call, no model call, no cost.
 
     /opt/loyalty/venv/bin/python chunking_check.py     # everything, the box checks included
     python3 chunking_check.py                          # the same without the box checks, and says so
+    /opt/loyalty/venv/bin/python chunking_check.py --service   # also asks the running service to accept one chunked plan
 
 Why two Pythons: the box's code imports `openai`, which only the service's environment has. Nothing
 is installed anywhere for this script. In the box checks the call to the provider is replaced by a
@@ -12,6 +13,10 @@ stand-in, so no key is used and the running service is not touched.
 Plain asserts with the made-up data inside, in the style of bench_intake_check.py, not a test
 framework. Run it after any change to chunking.py, chunk/, plan_bench.yaml, bench_intake.py or the
 box. One line per check; it stops at the first failure.
+
+--service is not the default because the service is shared: the check creates a plan there (and
+nothing more; it costs nothing), and a plan stays in the box's list until the next restart. Use it
+after a change to the box, the template or the plan steps.
 """
 import contextlib, io, json, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
@@ -1294,9 +1299,9 @@ def service_accepts(plan_text):
                           env={"AUDITOR_TEE_URL": "http://localhost:8080", "PATH": "/usr/bin:/bin", "HOME": str(work)})
     return done.returncode == 0 and (work / ".auditor" / "state.json").exists()
 
-accepted = service_accepts(plan_for(f, "gemma4-31b"))     # the same tricky folder, on a model the real box serves
+accepted = service_accepts(plan_for(f, "gemma4-31b")) if "--service" in sys.argv else None   # the tricky folder, on a model the real box serves
 if accepted is None:
-    print("SKIPPED: the running service was not asked to accept a chunked plan (no service or no CLI here)")
+    print("SKIPPED: the running service was not asked to accept a chunked plan (give --service to ask it; it leaves one plan in the box's list)")
 else:
     check("the filled chunked plan is accepted by `auditor plan create` against the running service", accepted)
 

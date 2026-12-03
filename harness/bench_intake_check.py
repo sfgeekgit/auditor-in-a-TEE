@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Offline checks for the benchmark intake: the egress filter on fixtures, the schema preflight on every
 committed schema, that the author's texts land in the filled plan byte for byte, and pointers.txt (parts
-shared between folders). No box call, no cost.
+shared between folders). No box call, no cost. Everything about chunked audits (a folder with chunking.txt)
+is checked in chunking_check.py; here only that a folder without the file gets the plan it always got.
 
     python3 bench_intake_check.py            # prints one line per check, exits nonzero on the first failure
 
@@ -59,6 +60,14 @@ check("scope step off/20; low/4000 for an always-thinking model",
       and kimi["reasoning"] == "low" and kimi["max_tokens"] == 4000)
 check("SCHEMA inside the filter equals schema.json",
       run_filter(plan_text, "{}") == 'INVALID_OUTPUT: schema: missing required key "suspicion" at top level')
+
+# --- a test without chunking.txt gets the plan it always got (the chunked path is checked in chunking_check.py)
+fixture = json.loads((HERE / "chunk" / "one_pass_plan_fixture.json").read_text(encoding="utf-8"))
+template_text = (HERE / "plan_bench.yaml").read_text(encoding="utf-8")
+check("without chunking.txt the filled plan equals, field for field, the plan saved before chunking existed",
+      all(yaml.safe_load(bi.fill_plan(template_text, c["args"]["name"], c["args"]["model"], fixture["agreement"], fixture["output_instructions"],
+                                      fixture["schema"], **{k: v for k, v in c["args"].items() if k not in ("name", "model")})) == c["plan"]
+          for c in fixture["plans"]))
 
 # --- the filter on fixtures (loyalty schema)
 good = {"suspicion": 85, "verdict": "installation_found", "principal": "Northwind", "route": "training_data",

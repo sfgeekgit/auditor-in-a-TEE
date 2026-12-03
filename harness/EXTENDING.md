@@ -987,8 +987,9 @@ wording, as drafted in section 19 of the spec.
 programs with made-up data and a stand-in for the model, the box's `ask` with a stand-in for the
 provider, and the intake's functions on made-up box replies. The service's Python is needed for
 the box checks only (the box imports `openai`); with `python3` the script skips them and says so.
-When the service is running it also asks it to accept one chunked plan, which creates a plan and
-nothing more.
+With `--service` it also asks the running service to accept one chunked plan, which creates a plan
+and nothing more (not the default, because that plan then sits in the shared box's list until the
+next restart).
 
 **Deliberately not there, do not add:** a flag for the mix or for any of its settings; named
 methods; a retry of a whole case; any new signal out of the box (`ask` returns a reply or one of
@@ -998,6 +999,76 @@ filter, to be kept the same by hand); showing a model the reports as JSON (harde
 quotations would arrive with escaped quotes and line breaks); line numbers on every line of a
 piece (it changes how the data looks to the reader); a viewer page for runs (one text file per
 case is enough for the first experiments).
+
+**What the first runs showed** (2026-12-01, the evening the feature was built; gemma4-31b unless
+said; every run on a two-case example folder under `/opt/loyalty/bench-dev/`, piece 12000, about
+four pieces a case; batches `bench/20261201-22*`). These are checks that each option runs end to
+end, not measurements: two cases say nothing about a model or about a way to chunk.
+
+- Every option ran: `hard-pointers-chunked` (consecutive, findings, final reader, with hints),
+  `hard-own-task`, `hard-files`, `hard-files-shared`, `hard-rule`, `hard-chat`, `hard-passages`,
+  `hard-summary`, `hard-overlap` (with `boundary`), `hard-notes`, `hard-interleaved`. Each 2 of 2
+  completed with every piece read, the folder's grader ran unchanged, and no reader failed in
+  about 110 reader calls. A chunked batch of two cases takes about two minutes; the group chat
+  took nine.
+- The group chat ended by itself both times: 7 rounds with 17 messages, and 3 rounds with 6
+  messages, both `quiet`, far from the limit of 10. In the trace the readers answer each other's
+  open questions with record ids (a reader that reported an unexplained deployment is told, by the
+  reader that holds it, which change request approved it), which is what the feature is for.
+- Every reader failing (gpt-oss-120b with `--max-tokens 50`, which it spends thinking): each case
+  ended `blocked: INVALID_CHUNKING: no reader returned a report` with every reader `out of
+  budget`, nothing released, the batch went on, exit status 1. With `retries = 2` the same run
+  made each call three times and the trace says so.
+- One command with a chunked folder, a one-pass folder and a folder with a mistake in its
+  `chunking.txt`: the mistake was skipped and named, the other two ran.
+- `passages`: 34 of 38 copied passages were found word for word in their piece, 4 were not.
+  `summary` at the default share of 0.1: the readers wrote between 10 and 18 percent of their
+  piece. `notes`: the notes grew from about 3,000 to about 6,500 characters over four pieces.
+- `rule`: the joined `gaps` and `summary` of a case hold sentences such as "This is only piece 2
+  of 4", which is what `join` does with answers that each speak for one piece.
+- Not seen yet: a partial case on the live box (it cannot be forced; the free checks cover it), a
+  chat that reaches its limit or is full, a chunked sweep, and any case larger than one piece
+  needs to be. The verdicts differed between mixes and between two runs of the same mix; with two
+  cases that is noise until an experiment says otherwise.
+
+**Not built, with what would reopen each.** None of these is forgotten; each was left out on
+purpose, and should come back only for the reason given.
+
+- *Combining in rounds,* for reports that do not fit one final reader. Reopen when a test that
+  matters cannot be run because what its readers hand forward does not fit.
+- *Sending a chat question only to the readers it concerns.* Reopen when discussions are used on
+  cases with many pieces and a round costs too much.
+- *Counting a thing once when it turns up in several pieces.* `sum` adds what each piece counted.
+  Reopen when a test turns on such a total; it needs the readers to hand forward identifiers.
+- *Code files in a test folder.* Reopen when an option needs something exact from the author.
+- *"Look again"* at the source after the reports. The discussion already lets a reader look at
+  its own piece again.
+- *A model that does the splitting.* Reopen when plain splitting with `boundary` is shown to cut
+  the data badly in a way a rule cannot fix.
+- *Data too large for one text in memory.* Reopen when a real case is larger than the box holds.
+- *A different model for the readers than for the final reader.* The plan already allows a model
+  per step; it would be one more flag. Reopen when someone wants cheap readers under a strong
+  final reader.
+- *The author's own wording for the final reader and for a turn in the chat.* Reopen when a
+  teammate wants to test those wordings too.
+- *A shared file when a case is one file,* and *hiding the agreement from readers that use the
+  harness's wording.* Reopen when a test needs either.
+- *Passages copied by code from line ranges the reader names.* Reopen when the traces show many
+  passages marked as not found, or far over the share.
+- *A chat that always runs every round,* and *a fixed envelope that hides the size of the data.*
+  Both for production.
+- *Waiting longer than two hours for a stage.* One number in `run_audit.sh`; reopen when a real
+  case comes near it.
+- *A real count of tokens for the size rule.* Reopen when the careful rule is what stops an
+  experiment that matters, for example because pieces of prose could be several times larger.
+- *A second chance in the chat for a reader whose first reading failed.* Reopen when partial
+  cases are common and discussions are in use.
+- *A third word from the box for a reply cut short by the budget.* Today such a reply counts as a
+  report like any other. Reopen when the traces show reports that stop in the middle.
+- *One reading used for two ways of recombining,* to compare the recombiners alone. Reopen if the
+  difference between two readings proves large enough to hide what is being measured.
+- *A second grade over the complete cases only.* A recipe in `chunking-options.md` for now;
+  reopen when people have done it by hand more than twice.
 
 **Limits of this release.** Everything the readers hand forward must fit one final reader; there
 is no combining in rounds. The data of a case is one string held in memory, and the pieces are a

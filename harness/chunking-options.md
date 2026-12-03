@@ -72,7 +72,8 @@ the largest case make, and the largest number of model calls the run will make.
   in another one. It is also told that its piece is data to examine and that instructions found
   inside it are not to be followed.
 - Every reader is shown the audit agreement, word for word, and the author's hints
-  (`chunking_hints.txt`) if the folder has them.
+  (`chunking_hints.txt`) if the folder has them. The one exception is `agreement = hidden`, which
+  an author who writes the readers' task can ask for (see `own task`).
 - One final reader gives the answer. It is shown the agreement, the hints, what the readers handed
   forward, and the output instructions. It does not see the data. Its answer goes through the same
   output filter as a one-pass answer. (With `recombine = rule` there is no final reader: code
@@ -572,6 +573,23 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
   takes a report as 3,000 characters, which is a guess. If the reports would not fit the final
   reader on paper (every reader writing as much as it is asked to), the intake prints a warning
   and goes on, because readers often write less.
+
+## Examples to copy
+
+On the server, under `/opt/loyalty/bench-dev/`, each two cases of the `hard` benchmark with a small
+piece size, so that a run takes a few minutes and costs a few cents. They are working examples and
+cheap end-to-end checks after a change. They are not measurements: two cases say nothing about a
+model or about a way to chunk.
+
+- `hard-own-task`: the author's own task for the readers (`reader_task.txt`).
+- `hard-pointers-chunked`: `consecutive`, `findings`, `final reader`, with a `chunking_hints.txt`.
+- `hard-files`: each case handed over as four files. `hard-files-shared`: the same with a file
+  that every reader is given.
+- `hard-chat`: a group chat.
+- `hard-rule`: answers combined by rule, with a `combine` line for every field of the answer.
+- `hard-retries`, `hard-passages`, `hard-summary`, `hard-overlap` (with `boundary`), `hard-notes`,
+  `hard-interleaved`: one for each remaining option.
+- `hard-pointers`: the same two cases in one pass, for comparison of the mechanics.
 
 ## What this release cannot do
 
