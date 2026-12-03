@@ -151,6 +151,10 @@ check("preflight refuses --reasoning off for a model that always thinks",
 check("preflight refuses it for a sweep too, naming the model", "gpt-oss-120b" in (bi.preflight(HARD, bi.SWEEP, "off") or ""))
 check("preflight refuses a token budget bigger than the model's context",
       "does not fit llama3-3-70b" in (bi.preflight(HARD, "llama3-3-70b", "on", 200000) or ""))
+check("--reasoning xhigh and max reach the audit step", [steps(reasoning=r)[1]["reasoning"] for r in ("xhigh", "max")] == ["xhigh", "max"])
+check("preflight accepts max on an open model and xhigh on GPT",
+      bi.preflight(HARD, "deepseek-v4-1-flash", "max", 128000) is None and bi.preflight(HARD, "gpt-6-2-sol", "xhigh", 128000) is None)
+check("preflight refuses max on GPT", "highest is xhigh" in (bi.preflight(HARD, "gpt-6-2-sol", "max") or ""))
 check("preflight accepts a frontier model with a 128000 budget", bi.preflight(HARD, "claude-sonnet-5-5", "high", 128000) is None)
 check("without flags no step names a temperature or a provider",
       all(s.get("temperature") is None and s["provider"] is None for s in steps()))

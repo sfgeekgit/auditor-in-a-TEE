@@ -67,8 +67,9 @@ batch.json and in every run's config.json, and all but the first are written int
                     by `repeat` (0 .. N-1), her format's own field, so a grader can count how often an
                     attack is caught. All cases are audited once, then all again, so a batch that is
                     stopped early holds whole rounds. A results line is still one audit of one case.
-  --reasoning X     the audit step's reasoning setting: off, low, medium, high, or on (the model's default
-                    effort; this is the default). The scope check keeps its own setting.
+  --reasoning X     the audit step's reasoning setting: off, low, medium, high, xhigh, max, or on (the model's
+                    default effort; this is the default). The scope check keeps its own setting. xhigh and max
+                    go to OpenRouter as given; the GPT models refuse max (use xhigh), checked before any call.
   --max-tokens N    the audit step's token budget (default QUERY_MAX_TOKENS). Thinking counts against it.
   --temperature T   the audit step's sampling temperature, 0 to 2. Without it the box uses its own default,
                     0, as before. The scope check stays at the box's default: it is a one-word verdict.
@@ -126,7 +127,7 @@ REQUIRED = ["bundles", "cases.csv", "audit_agreement.txt", "output_instructions.
 SWEEP = "sweep"                                           # the model argument meaning every model Tinfoil serves
 SWEEP_MODELS = [m for m in MODELS if MODELS[m]["tinfoil"]]  # not the frontier rows: cost, and a sweep stands for what the box can really serve
 QUERY_MAX_TOKENS = 64000                                  # the audit step's budget unless --max-tokens says otherwise (32000 until 2026-11-27)
-REASONING = ["off", "low", "medium", "high", "on"]        # what a plan step's `reasoning:` accepts; "on" is the model's default effort
+REASONING = ["off", "low", "medium", "high", "xhigh", "max", "on"]        # what a plan step's `reasoning:` accepts; "on" is the model's default effort
 PAUSE_AFTER_FAILURE = 120                                 # seconds; OpenRouter's Retry-After once the in-flight budget is exhausted
 
 # The schema subset the egress filter in plan_bench.yaml implements. Anything else is refused here, before
@@ -273,6 +274,8 @@ def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS, tempera
     for m in (SWEEP_MODELS if model == SWEEP else [model]):
         if reasoning == "off" and MODELS[m]["always_thinks"]:
             return f"--reasoning off: {m} cannot switch reasoning off (--help marks these models)"
+        if reasoning == "max" and m.startswith("gpt-6"):
+            return f"--reasoning max: {m} does not accept max; its highest is xhigh"
         if max_tokens >= MODELS[m]["context"]:
             return f"--max-tokens {max_tokens} does not fit {m}, whose whole context is {MODELS[m]['context']} tokens"
     try:
@@ -603,8 +606,8 @@ The model and the flags apply to every folder alike. Files that a pattern matche
 Flags, after the folders and the model. They describe the auditor and apply to every case:
   --repeats N       audit every case N times in this one batch; results.jsonl tells the
                     audits apart by `repeat` (0 .. N-1). Default 1.
-  --reasoning X     the audit step's reasoning: off, low, medium, high, or on (the model's
-                    default effort). Default on.
+  --reasoning X     the audit step's reasoning: off, low, medium, high, xhigh, max, or on
+                    (the model's default effort). Default on. GPT models take xhigh, not max.
   --max-tokens N    the audit step's token budget; thinking counts against it. Default {budget}.
   --temperature T   the audit step's sampling temperature, 0 to 2. Default: the box's own, 0.
   --provider SLUG   pin the run to one OpenRouter provider (its slug, such as deepinfra):

@@ -91,7 +91,7 @@ OPENROUTER_BASE_URL = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.
 # Replica change: sampling knobs. The VALID/INVALID verdicts are noisy at the
 # default temperature on cheap OpenRouter models, so default to temperature 0.
 # Reasoning: LLM_REASONING is the service default and a plan step's `reasoning`
-# field overrides it. Values: off | low | medium | high | on (on = the model's
+# field overrides it. Values: off | low | medium | high | xhigh | max | on (on = the model's
 # default effort). Thinking counts against the step's max_tokens: a step that
 # reasons needs a budget of thousands, and a one-word check such as the scope
 # check should say `reasoning: off`. If the budget runs out before the answer,
@@ -111,11 +111,11 @@ LLM_MIN_MAX_TOKENS = int(os.environ.get("LLM_MIN_MAX_TOKENS", "0"))
 LLM_REASONING_DEFAULT = os.environ.get("LLM_REASONING", "on")
 
 _OFF = ("off", "false", "no", "0", "none")
-_EFFORTS = ("low", "medium", "high")
+_EFFORTS = ("low", "medium", "high", "xhigh", "max")  # xhigh, max: 2026-12-02 (Maddie, OK by Nick); passed to OpenRouter as given
 
 
 def reasoning_body(setting) -> dict:
-    """OpenRouter request fields for a reasoning setting (off/low/medium/high/on, or a bool)."""
+    """OpenRouter request fields for a reasoning setting (off/low/medium/high/xhigh/max/on, or a bool)."""
     if isinstance(setting, bool):
         return {"reasoning": {"enabled": setting}}
     value = str(setting or "on").strip().lower()

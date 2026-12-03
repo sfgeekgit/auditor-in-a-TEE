@@ -60,7 +60,7 @@ class Step(BaseModel):
     constitution: Optional[str] = Field(default=None, description="Constitution text for run_llm, referenced as {constitution} in the prompt")
     model: Optional[str] = Field(default=None, description="run_llm: required; one of the model ids this box serves (dsl_executor.MODELS, Tinfoil naming). The model is part of the signed plan and nothing outside the plan can change it.")
     max_tokens: Optional[int] = Field(default=32000)
-    reasoning: Optional[Union[bool, str]] = Field(default=None, description="run_llm: off | low | medium | high | on (YAML may read on/off as booleans); unset = the service default (LLM_REASONING). Thinking counts against max_tokens.")
+    reasoning: Optional[Union[bool, str]] = Field(default=None, description="run_llm: off | low | medium | high | xhigh | max | on (YAML may read on/off as booleans); unset = the service default (LLM_REASONING). Thinking counts against max_tokens.")
     temperature: Optional[float] = Field(default=None, ge=0, le=2, description="run_llm: sampling temperature for this step; unset = the service default (LLM_TEMPERATURE, 0).")
     provider: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]*$", description="run_llm: an OpenRouter provider slug. The step's call goes to that host only, with no fallback; unset = OpenRouter picks.")
     script: Optional[str] = Field(default=None, description="Script name for run_python")
