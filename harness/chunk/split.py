@@ -11,6 +11,10 @@
 # With `shared`, the file of that name is not a piece: it is the material every reader is given
 # beside its own piece, and it is handed on as one more entry with the number 0.
 #
+# With split = interleaved every k-th part of the data goes to the same piece, so each piece is
+# a spread of the whole and not one stretch of it. Above each part the code puts one line of its
+# own, "[source lines 120-135]", and the reader is told that such lines are not records.
+#
 # The size of a piece is everything the reader is given as its piece, in characters. Lines are
 # what a text editor counts: split at "\n", numbered from 1 over the whole of the data.
 # With no overlap the pieces joined together are exactly the data: nothing dropped, added or
@@ -68,7 +72,49 @@ def consecutive(units, piece, overlap, boundary):
     return pieces
 
 
+MARKER = 40     # characters allowed for one marker line of an interleaved piece, "[source lines 120-135]\n"
+
+
+def interleaved(units, piece, boundary, size):
+    """Every k-th part of the data to the same piece. Returns [(parts, text)] per piece, a part being
+    (first line, last line, text).
+
+    A part starts at every line that starts with the boundary text, when the folder gives one.
+    Without it a part starts after every blank line (a paragraph), and if the data has no blank line
+    every line is a part. A part too large to fit a piece together with its marker line is cut
+    further by the rule of `consecutive`. k starts as the size of the data divided by `piece`,
+    rounded up; the parts are dealt in turn, round and round, and if a piece comes out too large
+    (the parts are of unequal size) k is raised by one and the parts are dealt again. That always
+    ends, because every part fits a piece alone, its marker line included. Inside a piece the parts
+    keep their original order."""
+    blank_lines = any(not text.strip() for number, starts, text in units)
+    groups = []
+    for i, unit in enumerate(units):
+        starts_part = unit[1] and (unit[2].startswith(boundary) if boundary else
+                                   (not units[i - 1][2].strip() and bool(unit[2].strip())) if blank_lines and i else True)
+        if starts_part or not groups:
+            groups.append([])
+        groups[-1].append(unit)
+    parts = []
+    for group in groups:
+        fits_whole = sum(len(unit[2]) for unit in group) + MARKER <= piece
+        for cut in ([group] if fits_whole else consecutive(group, piece - MARKER, 0, boundary)):
+            text = "".join(unit[2] for unit in cut)
+            parts.append((cut[0][0], cut[-1][0], text if text.endswith("\n") else text + "\n"))
+    k = max(1, -(-size // piece))
+    while True:
+        dealt = [parts[i::k] for i in range(k) if parts[i::k]]
+        texts = ["".join("[source lines %d-%d]\n%s" % part for part in mine) for mine in dealt]
+        if all(len(text) <= piece for text in texts):
+            return list(zip(dealt, texts))
+        k += 1
+
+
 def split(S, data):
+    if S["split"] == "interleaved":
+        return [{"n": n, "where": "%d part%s between source lines %d and %d" % (len(parts), "" if len(parts) == 1 else "s", parts[0][0], parts[-1][1]),
+                 "text": text}
+                for n, (parts, text) in enumerate(interleaved(units_of(data, S["piece"] - MARKER), S["piece"], S["boundary"], len(data)), 1)]
     if S["split"] == "files":
         files = json.loads(data)
         return ([{"n": 0, "where": "file " + f["name"], "text": f["text"]} for f in files if f["name"] == S["shared"]]

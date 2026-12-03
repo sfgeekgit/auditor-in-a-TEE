@@ -475,6 +475,61 @@ for shape, data in OVERLAP_SHAPES.items():
 check("data of exactly piece characters is one piece, whatever the overlap; one character more makes two",
       len(pieces_of("a" * 1999 + "\n", 2000, overlap=1000)) == 1 and len(pieces_of("a" * 1999 + "\n" + "b", 2000, overlap=1000)) == 2)
 
+# --- interleaved
+def interleaved_of(data, piece, boundary=None):
+    return chunking.split_data({"split": "interleaved", "piece": piece, "overlap": 0, "boundary": boundary}, data)
+
+def parts_in(pieces):
+    """The parts of interleaved pieces as (first line, last line, text), with the piece each is in."""
+    found = []
+    for p in pieces:
+        for first, last, text in re.findall(r"\[source lines (\d+)-(\d+)\]\n(.*?)(?=\[source lines \d+-\d+\]\n|\Z)", p["text"], re.S):
+            found.append((int(first), int(last), text, p["n"]))
+    return found
+
+def exactly_once(data, pieces):
+    """Every part of the data is in exactly one piece: the parts, put back in the order of their lines, are the data
+    (a part that did not end in a line break was given one)."""
+    left, at = sorted(parts_in(pieces)), 0
+    while left:
+        fit = next((part for part in left if part[0] == left[0][0] and (data.startswith(part[2], at) or data.startswith(part[2][:-1], at))), None)
+        if fit is None:
+            return False
+        at += len(fit[2]) if data.startswith(fit[2], at) else len(fit[2]) - 1
+        left.remove(fit)
+    return at == len(data)
+
+def markers_right(data, pieces):
+    lines = data.split("\n")
+    lines = [l + "\n" for l in lines[:-1]] + ([lines[-1] + "\n"] if lines[-1] else [])
+    return all("".join(lines[first - 1:last]) == text for first, last, text, n in parts_in(pieces))
+
+unequal = "\n\n".join(f"### REC-{n:04d}\n" + noise(40 + (n * 37) % 23 * 60, n) for n in range(1, 60)) + "\n"
+for shape, data in {**SHAPES, "parts of very unequal size": unequal}.items():
+    got = interleaved_of(data, 2000)
+    check(f"interleaved, {shape}: every part of the data is in exactly one piece, and no piece is larger than piece with its marker lines counted",
+          exactly_once(data, got) and all(len(p["text"]) <= 2000 for p in got) and len(got) > 1)
+check("interleaved: the marker lines give the right line numbers", all(markers_right(SHAPES[k], interleaved_of(SHAPES[k], 2000))
+      for k in ("paragraphs", "no blank line at all", "no newline at the end", "a script of several bytes a character")) and markers_right(unequal, interleaved_of(unequal, 2000)))
+spread = interleaved_of(SHAPES["paragraphs"], 2000)
+order = lambda n: [first for first, last, text, piece in parts_in(spread) if piece == n]
+check("interleaved: every k-th part goes to the same piece, inside a piece the parts keep their order, and each piece is a spread of the whole",
+      all(order(p["n"]) == sorted(order(p["n"])) and order(p["n"])[-1] - order(p["n"])[0] > 40 for p in spread)
+      and sorted(parts_in(spread))[0][3] == 1 and sorted(parts_in(spread))[1][3] == 2
+      and re.fullmatch(r"\d+ parts between source lines \d+ and \d+", spread[0]["where"]))
+with_boundary = interleaved_of(records, 2000, boundary="### ")
+check("interleaved with a boundary: a part is a whole record, also when the record has a blank line in it",
+      all(text.startswith("### REC-") and "second paragraph" in text for first, last, text, n in parts_in(with_boundary)) and exactly_once(records, with_boundary))
+exact = "### one\n" + noise(1990 - 9, 5) + "\n"            # 1990 characters: fits a piece of 2000 exactly until its marker line is added
+got = interleaved_of(exact + "\n" + paragraphs(3), 2000)
+check("interleaved: a part that fits a piece only without its marker line is cut further; every piece keeps to the size and every part appears once",
+      len(exact) + len("[source lines 1-2]\n") > 2000 > len(exact) and all(len(p["text"]) <= 2000 for p in got)
+      and exactly_once(exact + "\n" + paragraphs(3), got) and sum(first <= 2 for first, last, text, n in parts_in(got)) >= 2)
+fits_with_marker = "a line\n" * 280                          # 1960 characters, one part
+check("interleaved: data that fits together with its marker lines is one piece; data that would fit only without them makes two; empty data gives none",
+      len(interleaved_of("x" * 1900 + "\n", 2000)) == 1 and len(interleaved_of("x" * 1990 + "\n", 2000)) == 2 and interleaved_of("", 2000) == [])
+check("interleaved always ends, also on awkward data", all(interleaved_of(d, 2000) is not None for d in ("\n" * 5000, " ", "\n", "x" * 100000, "a\n" * 3000)))
+
 # ======================================================================================
 # The size rule (spec 7)
 # ======================================================================================
@@ -693,7 +748,7 @@ check("an empty file is a mistake", (says(FILES, cases={"case_a": {**CASE, "04-e
 check("a file that is not text is a mistake", (says(FILES, cases={"case_a": {**CASE, "05.bin": b"\xff\xfe\x00\x01"}}) or "").startswith("case_a: bundles/case_a/05.bin is not text"))
 check("a folder inside the case's folder is a mistake", (says(FILES, cases={"case_a": {**CASE, "more/06.md": "x"}}) or "").startswith("case_a: bundles/case_a/more is a folder"))
 check("a line for piece is a mistake with split = files", says(FILES + "piece = 5000\n", cases={"case_a": CASE})
-      == "chunking.txt line 4: piece belongs to split = consecutive, not to split = files")
+      == "chunking.txt line 4: piece belongs to split = consecutive and split = interleaved, not to split = files")
 too_big = says(FILES, model="tiny-20k", cases={"case_a": CASE, "case_b": {"01-small.md": "small\n", "02-huge.md": "a line of a huge file\n" * 1000}}) or ""
 check("a file too large for the model refuses the folder, naming the case, the file and the model; nothing is cut",
       too_big.startswith("case_b: the prompt of the reader of piece 2 of 2 (file 02-huge.md) is ") and "does not fit tiny-20k" in too_big
@@ -1072,7 +1127,7 @@ check("in a group chat every turn has the shared file too", len(model.prompts("t
 # ======================================================================================
 check("overlap must be a whole number from 0 to half of piece", says(MIX + "overlap = 1001\n") == "chunking.txt line 5: overlap = 1001 must be a whole number from 0 to half of piece (1000)"
       and says(MIX + "overlap = 1000\n") is None and says(FILES + "overlap = 10\n", cases={"case_a": CASE}) == "chunking.txt line 4: overlap belongs to split = consecutive, not to split = files"
-      and says(FILES + "boundary = ###\n", cases={"case_a": CASE}) == "chunking.txt line 4: boundary belongs to split = consecutive, not to split = files")
+      and says(FILES + "boundary = ###\n", cases={"case_a": CASE}) == "chunking.txt line 4: boundary belongs to split = consecutive and split = interleaved, not to split = files")
 f = folder("overlap", MIX + 'overlap = 400\nboundary = "### "\n', cases={"case_a": records})
 model = Model()
 reply = box(plan_for(f), records, model)
@@ -1128,6 +1183,34 @@ reply = box(plan_for(fd), (fd / "bundles" / "case_a.md").read_text(), model)
 check("a discussion after notes runs: each reader is given its piece and the final notes",
       reply["status"] == "completed" and len(model.prompts("turn")) == 3
       and all("=== THE NOTES AFTER THE LAST PIECE ===\nNotes up to piece 3." in p and "Notes up to piece 1." not in p for p in model.prompts("turn")))
+
+# ======================================================================================
+# Interleaved pieces in the file and in the plan, and every mix the table allows (spec 6.2, 6.5)
+# ======================================================================================
+INTER = "split = interleaved\npiece = 2000\nread = findings\nrecombine = final reader\n"
+f = folder("interleaved", INTER, cases={"case_a": paragraphs(30)})
+model = Model()
+reply = box(plan_for(f), (f / "bundles" / "case_a.md").read_text(), model)
+check("interleaved: every reader is told that its piece holds parts from all over the records and that marker lines are not records",
+      reply["status"] == "completed" and len(model.prompts("reader")) == len(interleaved_of(paragraphs(30), 2000))
+      and all("- Your piece holds parts from all over the records, not one stretch of them." in p and "[source lines " in p for p in model.prompts("reader")))
+check("...and a reader of consecutive pieces is told nothing of the kind", "holds parts from all over" not in chunking.common["reader_prompt"](S, {"n": 1, "where": "w", "text": "t"}, 1))
+check("the fit check refuses read = notes after split = interleaved, naming the line",
+      says(INTER.replace("findings", "notes")) == "chunking.txt line 3: read = notes needs the pieces in order; split = interleaved does not give that")
+refused = set()
+for sp in chunking.OPTIONS["split"]:
+    for rd in chunking.OPTIONS["read"]:
+        for rc in chunking.OPTIONS["recombine"]:
+            lines = f"split = {sp}\n" + ("" if sp == "files" else "piece = 2000\n") + f"read = {rd}\nrecombine = {rc}\n"
+            lines += "".join(f"combine {field} = first\n" for field in SCHEMA["properties"]) if rc == "rule" else ""
+            said = says(lines, cases={"case_a": CASE} if sp == "files" else None, files={"reader_task.txt": TASK} if rd == "own task" else None)
+            if said:
+                refused.add((sp, rd, rc))
+                assert "does not give that" in said, said
+expected = ({("interleaved", "notes", rc) for rc in chunking.OPTIONS["recombine"]}
+            | {(sp, rd, "rule") for sp in chunking.OPTIONS["split"] for rd in chunking.OPTIONS["read"] if rd != "answer"})
+check(f"of all {len(chunking.OPTIONS['split']) * len(chunking.OPTIONS['read']) * len(chunking.OPTIONS['recombine'])} mixes the table allows, exactly these are refused: notes after interleaved, and rule after any way to read but answer",
+      refused == expected and len(chunking.OPTIONS["split"]) == 3 and len(chunking.OPTIONS["read"]) == 6 and len(chunking.OPTIONS["recombine"]) == 3)
 
 # ======================================================================================
 # The plan (spec 9.1, 12.5)

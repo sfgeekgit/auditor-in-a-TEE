@@ -635,7 +635,7 @@ recombined into one answer. A folder without the file runs in one pass. The file
 With `read = own task` you say what the readers are to do, in your own words, in a file
 reader_task.txt in the folder. That is the usual way when you know what the readers should
 look for; `read = findings` is the harness's own wording for when you do not.
-The options so far (more are being built):
+The options:
 {chunking}
 The mix is never a flag. The same test chunked another way is a second small folder that
 points to the first (pointers.txt) and has its own chunking.txt. --dry-run prints the number

@@ -747,7 +747,8 @@ option what it needs from the step before it and what it gives to the step after
 words (`pieces`, `in order`, `words`, `answers`). The fit check is one comparison per join:
 everything an option needs must be among the things the step before gives. A mix that cannot run
 is refused before any paid call, naming the line. The check does not judge whether a mix is wise.
-Built so far: `split = consecutive` and `split = files` (a case handed over already in pieces);
+Built: `split = consecutive`, `split = files` (a case handed over already in pieces) and
+`split = interleaved`;
 `read = findings`, `read = own task` (the author's own
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
 `read = answer`, `read = passages` and `read = summary` (both with the setting `keep`), and
@@ -755,8 +756,9 @@ task for the readers, in `reader_task.txt`, with the setting `agreement = shown 
 `recombine = final reader`, `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
 by fixed rules, the `combine <field>` lines); the settings `piece`, `overlap` and `boundary` (for `consecutive`) and `shared` (a file every
-reader is given, with `files`); and `retries`, which belongs to every mix. The fit check refuses
-`rule` after any way to read but `answer`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
+reader is given, with `files`); and `retries`, which belongs to every mix. The fit check refuses two kinds of mix: `notes` after `interleaved` (notes need the
+pieces in order) and `rule` after any way to read but `answer`. Everything else runs, also a
+discussion after `notes`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
 
 **Adding an option:** one entry in `OPTIONS` (and its settings in `SETTINGS`), its code or its
@@ -864,6 +866,15 @@ takes at least one line of fresh text, so the split always ends. With no overlap
 joined together are exactly the data. The overlap repeats the last whole lines of the piece
 before, up to `overlap` characters. `boundary` is written in double quotes when it ends in a
 space, because spaces around a value are dropped.
+
+**Interleaved pieces** (`split = interleaved`). Every k-th part of the data goes to the same
+piece. A part starts at a `boundary` line, or without `boundary` after every blank line, or, in
+data without a blank line, at every line. k is the size of the data over `piece`, rounded up, and
+is raised by one for as long as dealing the parts round and round makes some piece too large,
+which ends because every part fits a piece alone. Above each part stands a marker line,
+`[source lines 120-135]`, counted towards the size with 40 characters allowed for each; the
+reader is told that such lines are not records. It gives `pieces` and not `in order`, which is
+what the fit check refuses `notes` for.
 
 **A case handed over as files** (`split = files`; Nick, 2026-12-01). The author cuts the data and
 the harness does not: a case is a folder `bundles/<case>/`, each file in it is one piece, in the

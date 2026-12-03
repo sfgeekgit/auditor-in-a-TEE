@@ -33,6 +33,9 @@ FIXED_STRINGS = [NO_REPORT, TOO_LARGE, FINAL_BUDGET, FINAL_NO_ANSWER, STEP_FAILE
 # Small fixed wording that is not a file of its own (the nine files are in chunk/wording/).
 NOT_READ = "NOT READ. The reader of this piece failed. Nothing is known about this part\nof the records."
 HINTS_HEADING = "ADVICE FROM THE AUTHOR OF THIS AUDIT, FOR AN AUDIT THAT IS READ IN PIECES"
+MARKS = ("- Your piece holds parts from all over the records, not one stretch of them.\n"
+         "  A line such as [source lines 120-135] was added by the audit software to\n"
+         "  show where the part below it comes from. It is not part of the records.\n")
 WHAT = {   # the sentence that tells the final reader what kind of thing the readers handed forward
     "findings": "Each reader reported what its piece shows.",
     "own task": "Each reader was given a task written by the author of this audit. What each reader wrote is below.",
@@ -72,7 +75,7 @@ def reader_start(S, piece, count, shared=None):
     shown the agreement; the final reader always is."""
     return fill(S["wording"]["reader_start"], {
         "AGREEMENT": S["agreement"].rstrip("\n") if S["agreement_shown"] else "", "COUNT": str(count), "NUMBER": str(piece["n"]),
-        "WHERE": piece["where"], "MARKS": "", "HINTS": hints_block(S), "PIECE": piece["text"],
+        "WHERE": piece["where"], "MARKS": MARKS if S["split"] == "interleaved" else "", "HINTS": hints_block(S), "PIECE": piece["text"],
         "SHARED": "\nMATERIAL THAT EVERY READER IS GIVEN (%s)\n\n%s\n" % (shared["where"], shared["text"].strip("\n")) if shared else "",
         }).lstrip("\n")
 

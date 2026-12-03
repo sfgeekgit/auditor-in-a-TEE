@@ -60,6 +60,8 @@ OPTIONS = {
                         "says": "pieces in the order of the data, cut at natural places, with an optional overlap"},
         "files": {"needs": [], "gives": ["pieces", "in order"],
                   "says": "the author hands each case over already in pieces: a folder per case, one file per piece"},
+        "interleaved": {"needs": [], "gives": ["pieces"],
+                        "says": "every k-th part of the data goes to the same piece, so each piece is a spread of the whole"},
     },
     "read": {
         "findings": {"needs": ["pieces"], "gives": ["words"],
@@ -92,11 +94,11 @@ STEPS = ["split", "read", "recombine"]
 # A setting is a whole number with `low` and `high`, or one of `choices`, or a `share` (a number above 0
 # and below 1), or a `text`. `default` None means required; a text that is not given is "".
 SETTINGS = {
-    "piece": {"of": [("split", "consecutive")], "default": None, "low": 2000, "high": None,
+    "piece": {"of": [("split", "consecutive"), ("split", "interleaved")], "default": None, "low": 2000, "high": None,
               "says": "the largest size of a piece, in characters; required, no default"},
     "overlap": {"of": [("split", "consecutive")], "default": 0, "low": 0, "high": None,
                 "says": "how many characters of the piece before are repeated at the start of each piece, 0 to half of piece; default 0"},
-    "boundary": {"of": [("split", "consecutive")], "default": "", "text": True,
+    "boundary": {"of": [("split", "consecutive"), ("split", "interleaved")], "default": "", "text": True,
                  "says": 'a text that starts a line wherever a new record or section begins; cuts are placed at such lines where the '
                          'size allows. Written in double quotes if it ends in a space: boundary = "### ". Default none'},
     "shared": {"of": [("split", "files")], "default": "", "text": True,

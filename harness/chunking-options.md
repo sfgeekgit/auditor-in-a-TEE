@@ -18,8 +18,7 @@ call is shown and what it is asked. It claims nothing about which option finds m
 suits which attack. Nothing about that has been measured. When an experiment has measured
 something, the result goes under "How well it works" of the option, with the batch it came from.
 
-**This page is growing.** The options are being built one after another. What is listed here works
-today; `python3 bench_intake.py --help` prints the same list from the code.
+`python3 bench_intake.py --help` prints the list of options from the code.
 
 ## Two examples to start from
 
@@ -150,6 +149,31 @@ the largest case make, and the largest number of model calls the run will make.
 - **How it reaches the box.** The box takes one text from each party, so for the upload the intake
   joins the files of a case into one text, a JSON list that holds each file's name and text
   (`audit/data.json` in the run folder). The `Split` step reads that list back exactly.
+- **How well it works.** Not measured yet.
+
+### `interleaved`
+
+- **What it does.** Every k-th part of the data goes to the same piece, so each piece is a spread
+  of the whole. The data is first cut into parts. A part starts at every line that starts with the
+  `boundary` text, when the folder gives one. Without it, a part starts after every blank line (a
+  paragraph); if the data has no blank lines, every line is a part. The number of pieces, k, is
+  the size of the data divided by `piece`, rounded up. The parts are dealt in turn: the first part
+  to piece 1, the second to piece 2, and so on round and round. If a piece comes out larger than
+  `piece`, because the parts are of unequal size, k is raised by one and the parts are dealt
+  again. Inside a piece the parts keep their original order. Above each part the code puts one
+  line of its own, `[source lines 120-135]`, and the reader is told that such lines were added by
+  the audit software and are not part of the records.
+- **What the readers see.** Parts from all over the data, each under its marker line; never two
+  neighbouring parts.
+- **What it can lose by construction.** Everything that depends on neighbours. A record and the
+  record right after it are in different pieces, always. Without `boundary`, a part is a
+  paragraph, so one record that spans several paragraphs is scattered over several pieces; the
+  author who wants records kept whole says where a record starts, with `boundary`. The pieces are
+  not in order, so `read = notes` does not go with it.
+- **Settings.** `piece`, as for `consecutive`: the marker lines count towards it, with 40
+  characters allowed for each, so a part too large to fit a piece together with its marker line is
+  cut further by the rule of `consecutive`. `boundary`, as for `consecutive`. No `overlap`.
+- **One piece.** Data that fits a piece together with its marker lines is one piece.
 - **How well it works.** Not measured yet.
 
 ## Step 2: read
@@ -391,8 +415,9 @@ reader, every turn of a chat, and the final reader. The scope check is not tried
 
 Each option says what it needs from the step before it. Before any paid call the harness checks
 that each step fits the next and refuses a mix that cannot run, naming the line. It does not judge
-whether a mix is a good idea. With the options built so far, one kind of mix is refused:
-`recombine = rule` after any way to read but `answer`. `answer` followed by `final reader` runs,
+whether a mix is a good idea. Two kinds of mix are refused: `read = notes` with
+`split = interleaved` (notes need the pieces in order), and `recombine = rule` after any way to
+read but `answer`. Everything else runs. `answer` followed by `final reader` runs,
 although verdicts on pieces do not add up. A discussion after `notes` runs too: each reader is
 given its piece, the final notes and the discussion.
 
@@ -408,6 +433,7 @@ chunking.txt line 1: split = random is not an option; the options are consecutiv
 chunking.txt line 2: piece = 500 must be a whole number, at least 2000
 chunking.txt: no line for read
 chunking.txt line 5: agreement belongs to read = own task, not to read = findings
+chunking.txt line 3: read = notes needs the pieces in order; split = interleaved does not give that
 ```
 
 A setting that the chosen options do not use is an error, not ignored, so that nobody believes a
