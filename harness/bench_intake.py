@@ -464,7 +464,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
         reading = ""
         if method:   # the coverage and the trace file come from the step outputs; without them the case is handled like any other
             S = (chunking.settings(method, MODELS[model]["context"], max_tokens, texts, model, directory)
-                 if method["read"] == "passages" else None)
+                 if method["read"] in ("passages", "evidence") else None)
             reading = ", " + chunking.record(run, batch / "traces" / f"{model}-{case_id}{again}.txt", method, line, S, data)
         with RESULTS_LOCK, open(results_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
@@ -672,6 +672,12 @@ Choose files to keep sources apart. Within each file, piece, boundary and overla
 control cuts. Use strict = yes to require one piece per file or fail preflight.
 Omit piece for the model default or less if space is tight. Check with --dry-run.
 Try: python3 bench_intake.py examples/approvals gemma4-31b --dry-run
+
+Use read = evidence for findings with checked excerpts. To combine reports in
+groups, choose recombine = hierarchical. A fitting set goes straight to the
+final reader unless group_size forces groups. The ordinary final reader never
+switches methods. Try the four-reader example with two groups of two:
+    python3 bench_intake.py examples/evidence-tree gemma4-31b --dry-run
 
 With `read = own task` you say what the readers are to do, in your own words, in a file
 reader_task.txt in the folder. That is the usual way when you know what the readers should

@@ -33,6 +33,8 @@ PIECES = (CHUNK / "pieces.py").read_text(encoding="utf-8")
 common = {}                                  # the functions of chunk/common.py, the same text the box runs
 exec(compile(COMMON, "chunk/common.py", "exec"), common)
 exec(compile(PIECES, "chunk/pieces.py", "exec"), common)
+TREE = (CHUNK / "hierarchy.py").read_text(encoding="utf-8")
+exec(compile(TREE, "chunk/hierarchy.py", "exec"), common)
 FIXED_STRINGS = common["FIXED_STRINGS"]      # the five ways plan code ends a case; written once, in chunk/common.py
 
 # How many model calls one chunked audit keeps open at once. Why four: OpenRouter sets the worst-case
@@ -53,7 +55,7 @@ MESSAGE_CHARS = 1000       # about 150 words (discuss.txt): one message in a gro
 NOTES_CHARS = 10000        # about 1500 words (read_notes.txt): the running notes
 
 # The options. Each says what it needs from the step before it and what it gives to the step after
-# it, in four words: "pieces" (one text per piece), "in order" (the pieces follow the order of the
+# it, including "reports" (independent reports) and "pieces" (one text per piece), "in order" (the pieces follow the order of the
 # data), "words" (text a reader can read), "answers" (per piece, an answer in the audit's own
 # format). The fit check, the reading of chunking.txt and --help are all made from this table, so
 # they cannot disagree. To add an option: an entry here, its code or wording in chunk/, a check in
@@ -68,15 +70,17 @@ OPTIONS = {
                         "says": "every k-th part of the data goes to the same piece, so each piece is a spread of the whole"},
     },
     "read": {
-        "findings": {"needs": ["pieces"], "gives": ["words"],
+        "findings": {"needs": ["pieces"], "gives": ["reports", "words"],
                      "says": "each reader reports what its piece shows, for and against, and its open questions"},
-        "own task": {"needs": ["pieces"], "gives": ["words"],
+        "evidence": {"needs": ["pieces"], "gives": ["reports", "words"],
+                     "says": "findings, open links and contrary evidence with checked QUOTE: lines"},
+        "own task": {"needs": ["pieces"], "gives": ["reports", "words"],
                      "says": "each reader does the task that the test's author wrote in reader_task.txt"},
-        "answer": {"needs": ["pieces"], "gives": ["words", "answers"],
+        "answer": {"needs": ["pieces"], "gives": ["reports", "words", "answers"],
                    "says": "each reader answers for its piece using any case references, in the audit's own format"},
-        "passages": {"needs": ["pieces"], "gives": ["words"],
+        "passages": {"needs": ["pieces"], "gives": ["reports", "words"],
                      "says": "each reader copies out, word for word, the passages that matter most; check copies against its piece and case references"},
-        "summary": {"needs": ["pieces"], "gives": ["words"],
+        "summary": {"needs": ["pieces"], "gives": ["reports", "words"],
                     "says": "each reader retells its whole piece in fewer words"},
         "notes": {"needs": ["pieces", "in order"], "gives": ["words"],
                   "says": "the readers work one after another and keep one set of notes, rewritten after every piece"},
@@ -84,6 +88,8 @@ OPTIONS = {
     "recombine": {
         "final reader": {"needs": ["words"], "gives": [],
                          "says": "one final reader answers the audit from what the readers handed forward"},
+        "hierarchical": {"needs": ["reports"], "gives": [],
+                         "says": "merge adjacent reports only as needed to fit or meet group_size, then one final reader"},
         "discussion": {"needs": ["words"], "gives": [],
                        "says": "group chat: the readers talk in rounds, each with its own piece again, then a final reader answers"},
         "rule": {"needs": ["answers"], "gives": [],
@@ -102,9 +108,13 @@ SETTINGS = {
               "says": "auto (default) or a cap in characters, at least 2000. Limited by available room"},
     "strict": {"of": [("split", "files")], "default": "no", "choices": ["yes", "no"],
                "says": "yes requires one piece per ordinary file or fails preflight. Default no"},
-    "final_shared": {"of": [("recombine", "final reader"), ("recombine", "discussion")],
+    "group_size": {"of": [("recombine", "hierarchical")], "default": 0, "low": 2, "high": None,
+                   "says": "optional maximum reports per group and at the root (at least 2). Omit for automatic fit"},
+    "recombine_window": {"of": [("recombine", "hierarchical")], "default": 0, "low": 1, "high": None,
+                         "says": "advanced, smaller total window for hierarchy only, including the output budget"},
+    "final_shared": {"of": [("recombine", "final reader"), ("recombine", "discussion"), ("recombine", "hierarchical")],
                      "default": "yes", "choices": ["yes", "no"],
-                     "says": "send the case references to the final reader too (default yes)"},
+                     "says": "send references to the final reader and any mergers (default yes)"},
     "overlap": {"of": [("split", "consecutive"), ("split", "files")], "default": 0, "low": 0, "high": None,
                 "says": "how many characters of the piece before are repeated at the start of each piece, 0 to half of piece; default 0"},
     "boundary": {"of": None, "default": "", "text": True,
@@ -259,7 +269,7 @@ def read_method(folder):
         for need in OPTIONS[step][method[step]]["needs"]:
             if need not in OPTIONS[before][method[before]]["gives"]:
                 what = {"pieces": "pieces", "in order": "the pieces in order", "words": "text to read",
-                        "answers": "an answer per piece in the audit's own format"}[need]
+                        "reports": "independent reports", "answers": "an answer per piece in the audit's own format"}[need]
                 return (f"chunking.txt line {at[step]}: {step} = {method[step]} needs {what}; "
                         f"{before} = {method[before]} does not give that")
     # Combining by rule: one `combine` line for every field of the answer, checked against the test's schema.
@@ -333,6 +343,7 @@ def settings(method, model_window, max_tokens, texts, model=None, directory=Fals
             "piece": MODEL_PIECES.get(model, DEFAULT_PIECE) if cap == "auto" else cap,
             "overlap": method.get("overlap", 0), "boundary": method.get("boundary") or None,
             "shared": method.get("shared", ""),
+            "group_size": method.get("group_size"), "recombine_window": method.get("recombine_window"),
             "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS, "retries": method.get("retries", 0),
             "keep": method.get("keep", 0.1),
             "agreement_shown": method.get("agreement", "shown") == "shown",
@@ -342,14 +353,17 @@ def settings(method, model_window, max_tokens, texts, model=None, directory=Fals
             # Only with recombine = rule: the rules, and the test's schema, which says what a usable answer is.
             "combine": method.get("combine"), "schema": json.loads(texts["schema"]) if method["recombine"] == "rule" else None,
             "wording": {"reader_start": wording("reader_start"), "task": wording(task), "final": wording("final"),
+                        "merge": wording("merge") if method["recombine"] == "hierarchical" else None,
                         "discuss": wording("discuss") if method["recombine"] == "discussion" else None}}
 
 
 def step_code(program, S):
     """The code of one plan step: the settings line, the shared lines, the program."""
     source = COMMON
-    if program == "split.py" or (S.get("read") == "passages" and program in ("discuss.py", "final.py")):
+    if program == "split.py" or (S.get("read") in ("passages", "evidence") and program in ("discuss.py", "final.py")):
         source += "\n" + PIECES
+    if program == "final.py" and S["recombine"] == "hierarchical":
+        source += "\n" + TREE
     return f"SETTINGS_TEXT = {json.dumps(S)!r}\n" + source + "\n" + (CHUNK / program).read_text(encoding="utf-8")
 
 
@@ -370,6 +384,8 @@ def calls_per_case(method, pieces):
     """The largest number of model calls one audit of a case makes: the scope check, one per piece, with a
     group chat one more per piece for every round, and the final reader (none with recombine = rule).
     With `retries`, each of these but the scope check may be made that many more times."""
+    if method["recombine"] == "hierarchical":  # every merge reduces report count by at least one
+        return 1 + 2 * pieces * (1 + method.get("retries", 0))
     return 1 + (pieces + pieces * method.get("rounds", 0) + (method["recombine"] != "rule")) * (1 + method.get("retries", 0))
 
 
@@ -405,6 +421,10 @@ def check_sizes(method, cases, windows, max_tokens, texts, directories=()):
             # Check the fixed part separately. How much readers will write is only an estimate.
             paper = [dict(n=p["n"], where=p["where"], status="read", report="") for p in pieces]
             chat = {"rounds": []} if method["recombine"] == "discussion" else None
+            if method["recombine"] == "hierarchical":
+                if not common["tree_fits"](S, paper, shared):
+                    return f"{case}: fixed hierarchical prompts cannot fit {model}. Check recombine_window, references and --max-tokens", None
+                continue
             fixed = len(common["final_prompt"](S, paper, chat, shared).encode())
             if fixed > room:
                 return f"{case}: the fixed final prompt does not fit {model}. Check references and --max-tokens", None
@@ -434,6 +454,8 @@ def how_read(method):
     if method["recombine"] == "rule":
         return start + " and combines their answers field by field by fixed rules"
     talk = ", lets the readers discuss their findings," if method["recombine"] == "discussion" else ""
+    if method["recombine"] == "hierarchical":
+        talk = ", merging adjacent reports as required by the window and group size,"
     refs = " and any case references" if method.get("final_shared", "yes") == "yes" else ""
     return f"{start}{talk} and has a final reader answer from the reports{refs} under the agreement and reply instructions"
 
@@ -452,6 +474,8 @@ def audit_steps(method, model, reasoning, max_tokens, temperature, provider, win
         ("Final Reader", "final.py", asking, "One model call that sees the reports and any selected case references, "
                                              "and answers in the agreed JSON format. Output is held inside the TEE until the egress filter passes."),
     ]
+    if method["recombine"] == "hierarchical":
+        steps[-1] = ("Final Reader", "final.py", asking, "Consolidates adjacent reports as needed inside the step, then gives one answer to the filter.")
     if method["recombine"] == "discussion":   # the group chat, before the final reader
         steps.insert(2, ("Discussion", "discuss.py", asking, "The readers talk in rounds: each is called again with its own piece, all the "
                          "reports and what has been said, until the chat goes quiet, reaches its limit of rounds or is full."))
@@ -592,7 +616,7 @@ def record(run, trace_path, method, line, S=None, data=None):
     line["coverage"] = trace["coverage"] if trace else None
     line["chat"] = trace["chat"] if trace else None
     if trace:
-        if method["read"] == "passages" and S and data:
+        if method["read"] in ("passages", "evidence") and S and data:
             # The local trace is optional. Losing the upload must not discard a released answer.
             try:
                 trace["reports"] = common["marked_reports"](S, data.read_text(encoding="utf-8"), trace["reports"])
@@ -645,7 +669,7 @@ def help_text():
         rows.append(f"  {step}:")
         rows += [f"    {name:<14}{option['says']}" for name, option in OPTIONS[step].items()]
     rows.append("  settings:")
-    rows += [f"    {name:<14}{s['says']}" for name, s in SETTINGS.items()]
+    rows += [f"    {name:<18}{s['says']}" for name, s in SETTINGS.items()]
     rows.append("  combine <field> = <rule>, one line for every field of the answer, with recombine = rule:")
     rows += [f"    {says}" for says in RULES.values()]
     return "\n".join(rows)

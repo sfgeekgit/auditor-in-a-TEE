@@ -277,7 +277,9 @@ does not serve them, so those audits cannot run on the production path, and `swe
 For a large audit, put one or more evidence files in `bundles/<case_id>/` and any
 documents every reader needs in that case’s `shared/`. Add `chunking.txt` to choose
 how to split, read and recombine. Start with `consecutive` for automatic splitting
-across files. A folder without `chunking.txt` runs in one pass as before.
+across files. Use [evidence](docs/chunking-options.md#evidence) for reports with checked
+excerpts and [hierarchical](docs/chunking-options.md#hierarchical) to merge reports
+in groups as needed. A folder without `chunking.txt` runs in one pass as before.
 
 Try `python3 bench_intake.py examples/approvals gemma4-31b --dry-run` from
 [`harness/`](harness/). See the [tiny runnable examples](harness/examples/),

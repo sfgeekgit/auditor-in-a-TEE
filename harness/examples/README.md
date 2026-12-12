@@ -69,6 +69,7 @@ Each example has two cases. In CSV order the expected values are `true` and `fal
 
 | Folder | What to look for |
 | --- | --- |
+| [evidence-tree](evidence-tree/) | Four files per case. Readers 1 and 2 see the actions. Readers 3 and 4 see who owns each account. Two groups of two pass the evidence to one final reader. Only Jo’s change in `case_01` is self-approved. |
 | [one-pass](one-pass/) | A plain export for each case. Without `chunking.txt` the entire case goes to a single audit call. |
 | [approvals](approvals/) | Nested files under `shared/`. A 2,000-character cap forces a real cut in one case. `self_approved` depends on the account directory. |
 | [ordered-log](ordered-log/) | Follow the same change across a record boundary with overlap, hints and running notes. |

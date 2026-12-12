@@ -708,7 +708,7 @@ data -> Split -> pieces -> Readers -> reports -> (Discussion) -> Final Reader ->
 - `Discussion` (Python, lists `ask`, names the model): only with `recombine = discussion`, the
   group chat. Code: `chunk/discuss.py`.
 - `Final Reader` (Python, lists `ask`, names the model): builds the final reader's prompt from the
-  reports, any discussion and the case references unless disabled, checks that it fits and makes one call. Its output is the reply, which the egress
+  reports, any discussion and the case references unless disabled. With `hierarchical` it first consolidates groups in memory as needed. Every prompt must fit. Its output is the reply, which the egress
   filter then checks as it checks a one-pass reply. Code: `chunk/final.py`.
 
 Each step's code is one settings line (`SETTINGS_TEXT`, a JSON text: the mix, the numbers of the
@@ -741,23 +741,23 @@ own filling; the scope check does, unchanged.
 
 **The options and the fit check.** `chunking.txt` holds one choice each for `split`, `read` and
 `recombine`, and their settings. The table `OPTIONS` at the top of `chunking.py` says for each
-option what it needs from the step before it and what it gives to the step after it, in four
-words (`pieces`, `in order`, `words`, `answers`). The fit check is one comparison per join:
+option what it needs from the step before it and what it gives to the step after it, in five
+words (`pieces`, `in order`, `words`, `reports`, `answers`). The fit check is one comparison per join:
 everything an option needs must be among the things the step before gives. A mix that cannot run
 is refused before any paid call, naming the line. The check does not judge whether a mix is wise.
 Built: `split = consecutive`, `split = files` (each file stays separate) and
 `split = interleaved`;
-`read = findings`, `read = own task` (the author's own
+`read = findings`, `read = evidence`, `read = own task` (the author's own
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
 `read = answer`, `read = passages` and `read = summary` (both with the setting `keep`), and
 `read = notes` (running notes);
-`recombine = final reader`, `recombine = discussion` (the group chat, with the
+`recombine = final reader`, `recombine = hierarchical` (optional `group_size` and `recombine_window`), `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
 by fixed rules, the `combine <field>` lines). All splits accept `piece`, `boundary`,
 `buffer` and `retries`. Ordered splits support `overlap`. Only `files` supports `strict`
-and a legacy `shared` filename. Both ways of using a final reader accept `final_shared`.
-The fit check refuses two kinds of mix: `notes` after `interleaved` (notes need the
-pieces in order) and `rule` after any way to read but `answer`. Everything else runs, also a
+and a legacy `shared` filename. All methods with a final reader accept `final_shared`.
+The fit check refuses `notes` after `interleaved` (notes need the
+pieces in order), `hierarchical` after `notes` (a single running document), and `rule` after any way to read but `answer`. Everything else runs, also a
 discussion after `notes`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
 
@@ -897,6 +897,23 @@ locally from the prepared input and existing reports. No new verification result
 leaves the box. With step outputs withheld, skip trace reconstruction. Keep that
 facility subject to the same production restrictions as all other transparent traces.
 
+**Evidence and hierarchy (2026-12-12).** See the [decision record](specs/2026-12-12-evidence-and-hierarchical-recombination-final.md)
+and [examples](../harness/examples/evidence-tree/). The evidence task adds `QUOTE:` lines to
+free-form observations. In `chunk/pieces.py`, `marked_reports` gives each literal the same
+continuous-source boundaries as passages. The transparent trace repeats these checks locally.
+Recompute after each merge only on successfully read descendants plus the references available to
+that merger. Occurrence cannot establish a fact's interpretation or verify the chain of inference.
+
+`chunk/hierarchy.py` is included only in the signed final step of a hierarchical audit.
+A fitting set at or below the count limit goes to the ordinary final prompt. Otherwise group
+adjacent reports by count and actual prompt space. Reduce by at least one report per level or
+use the existing fixed size failure. Carry singletons and fully unread ranges without calls.
+The root gets the original coverage. The existing final failure messages apply to failed
+mergers too. The full tree uses at most N−1 merges for N pieces. The optional lower window
+applies only in this step. No summary, merge status, count or timing is returned. A local
+test can examine prompts with a stand-in. An original audit's hidden merge text cannot be
+recovered from the trace. Do not add it to step outputs.
+
 **Running notes** (`read = notes`). The readers run one after another, in the order of the pieces
 (`chunk/read.py`): each prompt holds the notes as the reader before left them, and the reply is
 the new notes. The report of a piece in the `Readers` output is the notes as rewritten after that
@@ -910,7 +927,7 @@ what the wording asks the notes to stay under, for the estimate before a run.
 
 **A second try for a failed call** (`retries`, 0 to 3, default 0). With it, a model call made by
 plan code that failed or ran out of budget is made again, up to that many more times (`call` in
-`common.py`, so it holds for every reader, every turn of a chat and the final reader; not for the
+`common.py`, so it holds for every reader, every turn of a chat, each merger and the final reader; not for the
 scope check, which is the box's own step). A prompt that was too large is never tried. An entry
 of the `Readers` or `Discussion` output says how many times its call was made whenever that is
 more than once (`tries`), and the trace file shows it. Why it exists: with many readers to a
@@ -972,7 +989,9 @@ weighing of pieces.
 **The wording** is in `chunk/wording/` (`reader_start.txt`, `read_findings.txt`, `read_own.txt`,
 `read_answer.txt`, `read_passages.txt`, `read_summary.txt`, `read_notes.txt`, `discuss.txt`, `final.txt`), with a few fixed phrases in `chunk/common.py`. Every word of it is in the signed plan, and a
 change of wording can change results, so note each change here with its date. 2026-12-02: first
-wording, as drafted in section 19 of the spec.
+wording, as drafted in section 19 of the spec. On 2026-12-12 the new tasks added
+`read_evidence.txt` (400 words), `merge.txt` (800 words), and explanations for
+downstream readers in `common.py` and `hierarchy.py`. Earlier tasks keep their original wording.
 
 **The free checks:** `/opt/loyalty/venv/bin/python chunking_check.py`. It runs the plan's own
 programs with made-up data and a stand-in for the model, the box's `ask` with a stand-in for the
@@ -1025,8 +1044,8 @@ end, not measurements: two cases say nothing about a model or about a way to chu
 **Not built, with what would reopen each.** None of these is forgotten; each was left out on
 purpose, and should come back only for the reason given.
 
-- *Combining in rounds,* for reports that do not fit one final reader. Reopen when a test that
-  matters cannot be run because what its readers hand forward does not fit.
+- *Automatic fallback from final reader to hierarchical.* Keep the selected method literal
+  until matched trials justify the cost and possible evidence loss of an automatic change.
 - *Sending a chat question only to the readers it concerns.* Reopen when discussions are used on
   cases with many pieces and a round costs too much.
 - *Counting a thing once when it turns up in several pieces.* `sum` adds what each piece counted.
@@ -1060,8 +1079,8 @@ purpose, and should come back only for the reason given.
 - *A second grade over the complete cases only.* A recipe in [chunking-options.md](chunking-options.md) for now;
   reopen when people have done it by hand more than twice.
 
-**Limits of this release.** Everything the readers hand forward must fit one final reader; there
-is no combining in rounds. The data of a case is one string held in memory, and the pieces are a
+**Limits of this release.** A hierarchical audit still needs groups that fit and one
+final answer. An oversized report can prevent any further consolidation. The data of a case is one string held in memory, and the pieces are a
 second copy. `run_audit.sh` stops waiting for a stage after two hours, but the box goes on making
 calls, and they go on being paid for, until the stage ends; reading and the final reader are one
 stage, so a mix whose reading could take longer than that should not be started (the dry run

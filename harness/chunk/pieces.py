@@ -197,23 +197,47 @@ def split(S, data, sources=None):
         width = len(str(len(pieces)))
 
 
-def marked_reports(S, data, reports):
-    """Replay deterministic spans for quotations without adding metadata to any step output."""
+def mark_evidence(report, sources):
+    """Only marked lines are literals. An occurrence does not validate a reader's interpretation."""
+    lines = []
+    for line in report.splitlines():
+        if re.match(r"^\s*(?:[-*+]\s+)?\[\s*quote check\b", line, re.I):
+            continue  # never pass a model's imitation or copy of our check through as a new check
+        lines.append(line)
+        quote = re.match(r"^\s*(?:[-*+]\s+)?([*_]{0,2})QUOTE(?:\1:|:\1)\s*(.*)$", line, re.I)
+        if quote:
+            words = " ".join(quote[2].split())
+            hits = dict.fromkeys(name for name, text in sources if words and words in text)
+            lines.append("[Quote check: " + ("found in " + ", ".join(hits) if hits else "not found as written") + "]")
+    return "\n".join(lines)
+
+
+def marked_reports(S, data, reports, evidence=None):
+    """Replay contiguous spans locally or in the consuming step. Keep sources for rechecking merges."""
     sources = []
     split(S, data, sources)
     refs = [(name, " ".join(text.split())) for name, text in sources[0]]
+    if evidence is not None and S["final_shared"]:
+        evidence[0] = refs
     marked = []
     for report in reports:
         if report["status"] == "read":
+            n = report["n"]
             spans = []
             previous = None
-            for name, start, text in sources[report["n"]]:
-                if (name, start) == previous:
-                    spans[-1].append(text)
-                else:
-                    spans.append([text])
+            for name, start, text in sources[n]:
+                if (name, start) != previous:
+                    spans.append((name, []))
+                spans[-1][1].append(text)
                 previous = name, start + len(text)
-            copy = mark_passages(report["report"], ("".join(span) for span in spans), refs)
+            if S["read"] == "evidence":
+                local = [(f"piece {n}" + (f" ({name})" if name else ""), " ".join("".join(parts).split()))
+                         for name, parts in spans]
+                if evidence is not None:
+                    evidence[n] = local
+                copy = mark_evidence(report["report"], local + refs)
+            else:
+                copy = mark_passages(report["report"], ("".join(parts) for _, parts in spans), refs)
             report = dict(report, report=copy)
         marked.append(report)
     return marked

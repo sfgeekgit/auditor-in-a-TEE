@@ -122,9 +122,9 @@ python3 bench_intake.py examples/approvals gemma4-31b
 - For any split, put references under the **case’s** `shared/`. A file here goes to
   every reader of that case, including on discussion turns. It never gets its own
   reader or vote. A README outside this directory is ordinary evidence.
-- `final_shared = no` withholds the full references from the final reader. Reports
+- `final_shared = no` withholds the full references from mergers and the final reader. Reports
   may still quote them. Omit this setting with `recombine = rule`, which has no
-  final reader. The default for both final-reader modes is `yes`.
+  final reader. The default for all methods with a final reader is `yes`.
 - The harness discovers nonempty UTF-8 files recursively in relative path order.
   Dot-prefixed files and directories are skipped. Only `shared/` at the root of a
   case is special. Give each listed case at least one ordinary file. Invalid text
@@ -144,19 +144,23 @@ python3 bench_intake.py examples/approvals gemma4-31b
 ### Reading and recombining
 
 Each line reads `name = value`. Blank lines and lines starting with `#` are ignored.
-Use `findings` for a general report, `own task` for your own instructions, `passages`
+Use `findings` for a general report, `evidence` for findings with checked excerpts, `own task` for your own instructions, `passages`
 for checked quotations, `summary` for a shorter retelling, `notes` for running notes,
 or `answer` for an answer per piece. A final reader can answer from reports or after
-a discussion. Fixed rules can combine `answer` outputs directly. The same grader
+a discussion. For many reports use `recombine = hierarchical` to consolidate
+adjacent groups as needed. Add `group_size = 2` to force pairs when more than
+two reports are available. Without it, fitting reports go straight to the root.
+See [the four-reader example](../harness/examples/evidence-tree/) and
+[how grouping works](chunking-options.md#hierarchical). Fixed rules can combine `answer` outputs directly. The same grader
 receives one result per audit.
 
 One more line works with every mix: `retries = 1` (up to 3). A model call that failed, or in which the model used its whole budget before answering, is then made again that many more times. Without the line no call is made twice.
 
 With `read = own task`, put your task in a file `reader_task.txt` in the folder. Each reader gets the audit agreement, a note saying which piece it holds, your hints if you wrote any, its case references, its piece, and then your task, word for word. The harness never changes your text. If the readers should know only what your task tells them, add the line `agreement = hidden`: the readers are then not shown the audit agreement. The final reader always is. A task is not a hint: the task is the readers' instruction, and hints are advice that goes to every model call on top of it.
 
-The choices mix freely. The harness checks before any paid call that each step fits the next, and refuses a mix that cannot run, naming the line: `read = notes` needs the pieces in order, which `interleaved` does not give, and `recombine = rule` needs `read = answer`. From [`harness/`](../harness/), `python3 bench_intake.py --help` lists every option, and the [chunking guide](chunking-options.md) explains each: what it does, what the final reader ends up seeing, and what it can lose.
+The choices mix freely. The harness checks before any paid call that each step fits the next, and refuses a mix that cannot run, naming the line: `read = notes` needs the pieces in order, which `interleaved` does not give, `recombine = rule` needs `read = answer`, and `hierarchical` cannot use running `notes`. From [`harness/`](../harness/), `python3 bench_intake.py --help` lists every option, and the [chunking guide](chunking-options.md) explains each: what it does, what the final reader ends up seeing, and what it can lose.
 
-Before running, add `--dry-run`. It checks the file and prints how many pieces each case makes and how many model calls the run will make, at no cost. A mistake in `chunking.txt` is named with its line. A reference block that leaves no room for evidence fails before submission. Review warnings about cuts and reasoning budgets.
+Before running, add `--dry-run`. It checks the file and prints how many pieces each case makes and an upper bound on model calls, at no cost. A mistake in `chunking.txt` is named with its line. A reference block that leaves no room for evidence fails before submission. Review warnings about cuts and reasoning budgets.
 
 To try the same test chunked another way, do not edit `chunking.txt` back and forth. Make a second folder that points to everything in the first and has its own `chunking.txt`:
 
@@ -229,7 +233,7 @@ Write hints that apply however the evidence is chunked. If a rule changes the ve
 
 A reader can fail: the model spends its whole budget thinking, or the call fails. The case is then **partial**. If some readers succeed, the final reader is told which pieces were missed. If none succeed, the case releases no answer. A partial answer can be wrong in either direction, because the piece that was not read may hold the violation or the record that excuses it. The harness prints how many cases were partial, `results.jsonl` says for each case how many pieces there were and which were not read (`coverage`), and `batch.json` has the totals. Your grader sees a partial case as an answered case.
 
-To see what happened inside a case, open its trace file. The batch folder has a folder `traces` with one plain text file per case: the pieces, what every reader wrote, the whole group chat if there was one (every round, every message, and who had nothing to add or missed a turn), and the final reader's reply. `results.jsonl` also says for each case how many rounds its chat ran, how many messages it had, and how it ended (`chat`). The harness prints where these files are when the batch ends.
+Intermediate summaries stay inside the final step. To see the initial reports and final answer, open the trace file. The batch folder has a folder `traces` with one plain text file per case: the pieces, what every reader wrote, the whole group chat if there was one (every round, every message, and who had nothing to add or missed a turn), and the final reader's reply. `results.jsonl` also says for each case how many rounds its chat ran, how many messages it had, and how it ended (`chat`). The harness prints where these files are when the batch ends.
 
 This works because the test server shows everything that happens inside an audit. That is right for synthetic data and would be wrong for real data; a production auditor would release the answer and nothing else.
 

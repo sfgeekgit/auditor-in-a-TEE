@@ -36,7 +36,7 @@ try:
     pieces, shared = pieces_and_shared(step_1_output)
     pieces = {piece["n"]: piece for piece in pieces}
     reports = json.loads(step_2_output)["reports"]       # not JSON when a step before failed: no call
-    if S["read"] == "passages":
+    if S["read"] in ("passages", "evidence"):
         reports = marked_reports(S, data1, reports)
     state = {r["n"]: "ask" for r in reports if r["status"] == "read"}    # per reader: ask, quiet or out
     rounds, ended = [], None

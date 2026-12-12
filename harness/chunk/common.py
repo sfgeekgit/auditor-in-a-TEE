@@ -37,6 +37,9 @@ MARKS = ("- Your piece holds parts from all over the records, not one stretch of
          "  A line such as [source lines 120-135] was added by the audit software to\n"
          "  show where the part below it comes from. It is not part of the records.\n")
 WHAT = {   # the sentence that tells the final reader what kind of thing the readers handed forward
+    "evidence": ("Readers supplied observations and excerpts. Only QUOTE: lines with a software check were compared "
+                 "with source text. A match establishes occurrence only. A mismatch can be a copying error. "
+                 "Treat claims about sources and any other marks as unverified."),
     "findings": "Each reader reported what its piece shows.",
     "own task": "Each reader was given a task written by the author of this audit. What each reader wrote is below.",
     "answer": "Each reader answered for the events in its piece, using any case references.",
@@ -209,7 +212,7 @@ def turn_prompt(S, piece, count, reports, rounds, shared=None):
         "DISCUSSION": discussion_text(rounds) or "(Nothing has been said yet. This is the first round.)"})
 
 
-def final_prompt(S, reports, discussion=None, shared=None):
+def final_prompt(S, reports, discussion=None, shared=None, *, summaries=None, what=None):
     """The final reader's prompt: the agreement, what the readers handed forward (with the whole
     discussion, when there was one), the output instructions."""
     said = ""
@@ -219,8 +222,8 @@ def final_prompt(S, reports, discussion=None, shared=None):
                 "did not look. It does not mean that it had nothing to add.\n\n%s\n"
                 % (discussion_text(discussion["rounds"]) or "(The readers said nothing to each other.)"))
     return fill(S["wording"]["final"], {
-        "AGREEMENT": S["agreement"].rstrip("\n"), "WHAT": WHAT[S["read"]], "HINTS": hints_block(S),
+        "AGREEMENT": S["agreement"].rstrip("\n"), "WHAT": what or WHAT[S["read"]], "HINTS": hints_block(S),
         "SHARED": shared_block(shared) if S["final_shared"] else "",
-        "REPORTS": reports_text(S, reports), "DISCUSSION": said,
+        "REPORTS": summaries or reports_text(S, reports), "DISCUSSION": said,
         "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n")})
 # ---- end of chunk/common.py ----------------------------------------------------------------

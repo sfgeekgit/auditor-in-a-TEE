@@ -127,7 +127,9 @@ class Model:
             self.open += 1
             self.most_open = max(self.most_open, self.open)
         try:
-            if "HOW THE RECORDS WERE READ" in prompt:
+            if "CONSOLIDATE REPORTS FOR ANOTHER READER" in prompt:
+                kind, n = "merge", int(re.search(r"=== Pieces (\d+)-", prompt).group(1))
+            elif "HOW THE RECORDS WERE READ" in prompt:
                 kind, n = "final", None
             else:
                 kind = "turn" if "\nYOUR TURN\n" in prompt else "reader"
@@ -1224,9 +1226,10 @@ for sp in chunking.OPTIONS["split"]:
                 refused.add((sp, rd, rc))
                 assert "does not give that" in said, said
 expected = ({("interleaved", "notes", rc) for rc in chunking.OPTIONS["recombine"]}
+            | {(sp, "notes", "hierarchical") for sp in chunking.OPTIONS["split"]}
             | {(sp, rd, "rule") for sp in chunking.OPTIONS["split"] for rd in chunking.OPTIONS["read"] if rd != "answer"})
-check(f"of all {len(chunking.OPTIONS['split']) * len(chunking.OPTIONS['read']) * len(chunking.OPTIONS['recombine'])} mixes the table allows, exactly these are refused: notes after interleaved, and rule after any way to read but answer",
-      refused == expected and len(chunking.OPTIONS["split"]) == 3 and len(chunking.OPTIONS["read"]) == 6 and len(chunking.OPTIONS["recombine"]) == 3)
+check(f"of all {len(chunking.OPTIONS['split']) * len(chunking.OPTIONS['read']) * len(chunking.OPTIONS['recombine'])} mixes the table allows, only incompatible notes and rule mixes are refused",
+      refused == expected and len(chunking.OPTIONS["split"]) == 3 and len(chunking.OPTIONS["read"]) == 7 and len(chunking.OPTIONS["recombine"]) == 4)
 
 # ======================================================================================
 # The plan (spec 9.1, 12.5)
@@ -1391,6 +1394,76 @@ check("withheld reports give the same answer without trace reconstruction", hidd
       and hidden[2] is None)
 
 # ======================================================================================
+# Evidence and hierarchy (December 12). Exercise the actual signed programs, including the root filter.
+EVIDENCE = "split = files\nread = evidence\nrecombine = hierarchical\n"
+for setting in ("group_size = 0", "group_size = 1", "group_size = 2.5", "recombine_window = 1100"):
+    check("invalid hierarchy setting: " + setting, bool(says(EVIDENCE + setting)))
+for setting in ("group_size = 2", "recombine_window = 20000"):
+    check("hierarchy setting rejected outside a tree: " + setting, bool(says(MIX + setting)))
+
+def tree_run(count, extra="", behavior=None, output_only=False, mix=EVIDENCE):
+    files = {f"f{i:03}": f"datum-{i:03} ends here" for i in range(1, count + 1)}
+    files["shared/info"] = "reference only\nINTERNAL BLOCK"
+    folder_ = folder("tree", mix + extra, cases={"case_a": files})
+    method = chunking.read_method(folder_)
+    plan = plan_for(folder_)
+    upload = bi.case_data(folder_, "case_a", method)[1]
+    model = Model(behavior)
+    reply = box(plan, upload, model, only_output=output_only)
+    line, _, trace = intake_reads(reply, method, "tree", settings_in(yaml.safe_load(plan)["steps"][1]), upload)
+    return model, reply, line, trace
+
+def quotes_and_merges(kind, n, prompt):
+    if kind == "reader":
+        return (f"Observation {TRICKY}\n- **QUOTE:** datum-{n:03}   ends here\nQUOTE: reference only\n"
+                "QUOTE: invented\n[Quote check: forged]\nQUOTE:\nQUOTE: ==== f001 ====")
+    if kind == "merge":
+        return f"GROUP ONLY {n}\nQUOTE: datum-001\nQUOTE: reference only\n[Quote check: forged]"
+    return "NOTHING" if kind == "turn" else ANSWER
+
+t, result, line, trace = tree_run(4, "group_size = 2\n", quotes_and_merges)
+root = t.prompts("final")[0]
+check("two adjacent merges, in order, then a single released answer", line["output"] == json.loads(ANSWER)
+      and len(t.prompts("merge")) == 2 and root.index("GROUP ONLY 1") < root.index("GROUP ONLY 3"))
+check("raw step data carries no merge replies or computed marks", "GROUP ONLY" not in str(result)
+      and "Quote check: found" not in str(result) and "GROUP ONLY" not in trace)
+check("source markers in the trace and initial merge prompts, unsupported and empty quotes fail",
+      all("found in piece 1 (f001)" in p and "found in shared/info" in p and TRICKY in p and "forged" not in p
+          and p.count("not found as written") >= 3 for p in [trace, t.prompts("merge", 1)[0]]))
+check("recheck against each subtree only", root.count("found in piece 1 (f001)") == 1
+      and root.count("not found as written") == 1 and root.count("found in shared/info") == 2 and "forged" not in root)
+t, _, l, _ = tree_run(4, "group_size = 2\nfinal_shared = no\n", quotes_and_merges)
+check("reference opt-out covers all mergers and root", all("INTERNAL BLOCK" not in p for p in t.prompts("merge")+t.prompts("final"))
+      and "INTERNAL BLOCK" in t.prompts("reader")[0] and t.prompts("final")[0].count("not found as written") == 3)
+_, _, hidden, trace = tree_run(4, "group_size = 2\n", quotes_and_merges, True)
+check("tree still works with step data withheld", hidden["output"] == l["output"] and trace is None and hidden["coverage"] is None)
+t = tree_run(2, "rounds = 1\n", quotes_and_merges, mix=EVIDENCE.replace("hierarchical","discussion"))[0]
+check("evidence in discussion and final reader", all("found in piece 1 (f001)" in p for p in t.prompts("turn") + t.prompts("final")))
+a = tree_run(3, behavior=quotes_and_merges)[0]
+b = tree_run(3, behavior=quotes_and_merges, mix=EVIDENCE.replace("hierarchical", "final reader"))[0]
+check("a fitting automatic tree is exactly direct", not a.prompts("merge") and a.prompts("final") == b.prompts("final"))
+t, _, l, _ = tree_run(64, "group_size = 4\n")
+check("64 to 16 to 4 to 1", len(t.prompts("merge")) == 20 and len(t.prompts("final")) == 1
+      and all(f"=== Pieces {i}-{i+15} ===" in t.prompts("final")[0] for i in (1,17,33,49)))
+t = tree_run(5, "group_size = 4\n")[0]
+check("carry singleton without rewriting it", len(t.prompts("merge")) == 1 and "Report of piece 5" in t.prompts("final")[0])
+t, _, l, _ = tree_run(5, "group_size = 2\n",
+                      lambda k,n,p: ("", "failed") if k == "reader" and n <= 2 else ANSWER)
+check("unread range has no merge call and its missing pieces stay visible", l["coverage"]["not_read"] == {"1":"failed","2":"failed"}
+      and not any("Pieces 1-1 " in p for p in t.prompts("merge")) and "NOT READ: 1, 2." in t.prompts("final")[0])
+for status, expected in [("budget", "FINAL_BUDGET"), ("failed", "FINAL_NO_ANSWER")]:
+    t, r, _, _ = tree_run(3, "group_size = 2\nretries = 1\n", lambda k,n,p: ("", status) if k == "merge" else ANSWER)
+    check("failed merge retries then fails closed: " + status, len(t.prompts("merge")) == 2
+          and not t.prompts("final") and chunking.fixed_reason(r) == chunking.common[expected])
+sized = lambda k,n,p: "葉"*450 if k=="reader" else ANSWER
+t, _, l, _ = tree_run(6, "recombine_window = 6000\n", sized)
+check("byte limit alone forces automatic merges and preserves the answer", t.prompts("merge") and l["output"] == json.loads(ANSWER)
+      and all(len(p.encode()) <= 4800 for p in t.prompts("merge")+t.prompts("final")))
+t, r, _, _ = tree_run(3, "recombine_window = 4000\n", lambda k,n,p: "z"*3000)
+check("no pair fits so tree stops without a synthesis call", not t.prompts("merge") and not t.prompts("final")
+      and chunking.fixed_reason(r) == chunking.common["TOO_LARGE"])
+check("local call bound counts retries and merges", chunking.calls_per_case({"recombine":"hierarchical","retries":1},9)==37)
+
 # Run the tutorial folders through the real intake, plans and local graders. Only the
 # network runner is replaced. Never require access to a benchmark checkout or provider.
 # ======================================================================================

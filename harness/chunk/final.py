@@ -1,4 +1,4 @@
-# ---- chunk/final.py: the Final Reader step. One model call, which gives the audit's answer. --
+# ---- chunk/final.py: the Final Reader step. One answer, with optional internal consolidation. --
 # Reads the Readers step's output (step_2_output), with recombine = discussion also the
 # Discussion step's (step_3_output), SETTINGS and ask. Its output is the model's
 # reply as plain text, which the egress filter then checks as it checks a one-pass reply, or one
@@ -14,13 +14,18 @@ try:
     S = json.loads(SETTINGS_TEXT)
     reports = json.loads(step_2_output)["reports"]     # not JSON when a step before failed: no call
     _, shared = pieces_and_shared(step_1_output)
-    if S["read"] == "passages":
-        reports = marked_reports(S, data1, reports)
+    tree = S["recombine"] == "hierarchical"
+    evidence = {} if tree and S["read"] == "evidence" else None
+    if S["read"] in ("passages", "evidence"):
+        reports = marked_reports(S, data1, reports, evidence)
     discussion = json.loads(step_3_output) if S["recombine"] == "discussion" else None
     if not any(r["status"] == "read" for r in reports):
         result = NO_REPORT
     else:
-        reply, status, tries = call(S, ask, final_prompt(S, reports, discussion, shared))
+        if tree:
+            reply, status, tries = hierarchical(S, ask, reports, shared, evidence)
+        else:
+            reply, status, tries = call(S, ask, final_prompt(S, reports, discussion, shared))
         result = {"ok": reply, "too large": TOO_LARGE, "out of budget": FINAL_BUDGET, "failed": FINAL_NO_ANSWER}[status]
 except Exception:
     result = STEP_FAILED

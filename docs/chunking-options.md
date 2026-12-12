@@ -17,8 +17,8 @@ in `bundles/<case_id>/` and start with `consecutive`. Use `files` to keep differ
 apart, or `interleaved` to give each reader a selection of records from across the case.
 
 Put references such as a README, staff directory or policy under `bundles/<case_id>/shared/`.
-Every split supports this. The initial readers, every discussion turn and the final reader
-receive these documents in full. The references are evidence. Put instructions for readers
+Every split supports this. The initial readers, every discussion turn, any mergers and the final
+reader receive these documents in full by default. The references are evidence. Put instructions for readers
 in the agreement, hints or reader task. No document in `shared/` creates a piece or a vote.
 
 Try the [runnable tutorials](../harness/examples/) or follow the
@@ -84,8 +84,8 @@ the largest case make, and the largest number of model calls the run will make.
   forward, the case references by default, and the output instructions. Its answer goes through the same
   output filter as a one-pass answer. (With `recombine = rule` there is no final reader: code
   combines the readers' answers, and the result goes through the same filter.)
-- A reader that fails does not fail the case. The final reader is told which piece was not read,
-  and the case is marked partial (see "A partial case" below).
+- The final reader is told which pieces went unread. When some initial readers fail,
+  a released answer is marked partial (see "A partial case" below).
 - One model does everything: the model named on the command line makes every call.
 
 ## Step 1: split
@@ -210,6 +210,36 @@ here. `overlap` and `read = notes` require an ordered split.
 - **Settings.** None.
 - **How well it works.** Not measured yet.
 
+### `evidence`
+
+Use this when a finding needs a trail back to the records. A reader reports its
+reasoning, observations that support **or weaken** the finding, and unresolved facts
+that another reader might need. A staff directory can matter even if nothing in it
+looks suspicious. The target length is about 400 words, the same as `findings`.
+
+A reader might write the following.
+
+```text
+Source — reviews.tsv, p17. The approver uses a different account.
+QUOTE: p17 opened=a.lee approved=alee-admin
+Needed — do these accounts belong to the same person?
+```
+
+The harness checks each `QUOTE:` line against that reader's continuous source spans
+and each shared file individually. Whitespace can differ. A generated file heading,
+two separate files or two nonadjacent spans cannot provide a single match.
+The check underneath says where the words occurred or that they were absent as
+written. A copying error can explain a mismatch. An exact match alone says nothing
+about whether the observation is true, the cited source is the right one or all the
+evidence has been found. Prose without this marker remains unchecked.
+
+Initial reports are checked for discussion, final reading and the transparent trace.
+Later chat messages are unchecked. For a hierarchy, new `QUOTE:` lines in a summary
+are checked against successfully read source spans in that group and any references
+the merger received. This verifies occurrence within the group. It cannot prove
+that earlier readers retained the link or that the reasoning is valid.
+Use any split and any recombiner except `rule`.
+
 ### `passages`
 
 Ask each reader to copy passages from its piece or the case references, separated by a
@@ -283,10 +313,66 @@ trace from the original input and the returned reports.
   read.
 - **Limits.** The final reader can check a reported event against the policy, but cannot
   retrieve an event omitted from every report.
-- **`final_shared`** defaults to `yes` for both final-reader modes. Set it to `no` to
-  withhold the complete reference block from the final reader. Piece readers still have
+- **`final_shared`** defaults to `yes` for all methods with a final reader. Set it to `no` to
+  withhold the complete reference block from mergers and the final reader. Piece readers still have
   it on every turn and can quote it in reports. Omit this setting with `rule`.
 - **How well it works.** Not measured yet.
+
+**If the reports are too large**, the ordinary final reader stops without an
+answer. It never switches to hierarchy automatically. Revisit automatic fallback
+after comparing the accuracy, citation loss, reliability and cost of merging.
+For now select the next option explicitly.
+
+### `hierarchical`
+
+Start with the [tiny four-reader example](../harness/examples/evidence-tree/).
+Run the following from `harness/` to check both cases without paying for calls.
+
+```bash
+python3 bench_intake.py examples/evidence-tree gemma4-31b --dry-run
+```
+
+Its `chunking.txt` contains
+
+```text
+split = files
+strict = yes
+read = evidence
+recombine = hierarchical
+group_size = 2
+```
+
+Readers 1 and 2 see who opened and approved a change. Readers 3 and 4 see who
+owns the two accounts. Two mergers each consolidate one adjacent pair of reports.
+The final reader joins the two summaries under the agreement and returns one answer.
+The grader expects self-approval in the first case only. Use `findings` instead of
+`evidence` to change just the reader.
+
+- **Automatic grouping.** Omit `group_size` and all reports go straight to the
+  ordinary final prompt if they fit. On large models that may be hundreds of short
+  reports. When the prompt is too large, the harness packs adjacent reports that
+  fit, consolidates them and checks again. It never cuts a report to fit.
+- **Force grouping.** `group_size` is a maximum of at least two, including at
+  the final reader. With room to spare, groups contain exactly that many reports,
+  except possibly the last. With 64 inputs and a limit of four, 16 summaries become
+  four, then one answer. A singleton passes through unchanged. A count limit can
+  force a tree even on small cases. Each merge can lose evidence.
+- **References.** Each merger receives the agreement, hints, its children's reports
+  and by default the complete case references. It does not reread the ordinary files.
+  `final_shared = no` removes the reference block from mergers and the final reader.
+- **Missing pieces.** Unread pieces occupy their positions. The final prompt lists
+  them even after multiple merges. An entirely unread group gets a missing marker.
+  A failed merge after retries fails the audit. The existing final-reader failure
+  messages cover both merges and the final call. If reports cannot fit even in pairs
+  and the root cannot run, the audit ends without an answer.
+- **What you can inspect.** The trace shows initial reports and the final reply.
+  Intermediate summaries stay inside the signed final step. No merge history,
+  counts or per-merge status appear in the results.
+- **Advanced experiment.** `recombine_window` optionally lowers the total
+  window for merges and the final reader only. Include `--max-tokens` and the
+  frame allowance. For example, `48000` with `--max-tokens 32000` leaves 15,800
+  bytes for the entire prompt. The actual model window always applies. This setting
+  and `group_size` are accepted only with `hierarchical`.
 
 ### `discussion`
 
@@ -398,12 +484,12 @@ This is the group chat. Before the final reader, the readers talk.
 
 `retries` says how many more times a model call is made when it failed or ran out of budget: a
 whole number from 0 to 3, default 0. It applies to every model call the plan's code makes: every
-reader, every turn of a chat, and the final reader. The scope check is not tried again.
+reader, every turn of a chat, each merge and the final reader. The scope check is not tried again.
 
-- With many readers to a case, a single failed call makes the case partial. A second try is what
-  keeps most cases from being partial.
+- An exhausted initial reader can leave a case partial. A failed merger or final reader
+  after retries ends it without an answer.
 - A prompt that was too large is not tried again; no call is made for it at all.
-- The trace says how many times a call was made, whenever that is more than once.
+- The trace records repeat attempts for initial readers and discussion turns.
 - It is a line of `chunking.txt` and not a flag, because it is part of how the audit runs and is
   signed with it.
 - A retry is not a repeat. `--repeats` runs the whole audit of a case again and gives each run its
@@ -414,9 +500,9 @@ reader, every turn of a chat, and the final reader. The scope check is not tried
 
 Each option says what it needs from the step before it. Before any paid call the harness checks
 that each step fits the next and refuses a mix that cannot run, naming the line. It does not judge
-whether a mix is a good idea. Two kinds of mix are refused: `read = notes` with
-`split = interleaved` (notes need the pieces in order), and `recombine = rule` after any way to
-read but `answer`. Everything else runs. `answer` followed by `final reader` runs,
+whether a mix is a good idea. Running `notes` needs pieces in order and leaves just one
+report. That rules out `interleaved` and `hierarchical` with `notes`.
+The `rule` option requires `answer`. Everything else runs. `answer` followed by `final reader` runs,
 although verdicts on pieces do not add up. A discussion after `notes` runs too: each reader is
 given its piece, the final notes and the discussion.
 
@@ -535,7 +621,9 @@ would lose its readers too.
 
 The dry run estimates a call limit for every case and model, then sums across repeats.
 Allow one scope check, one initial call per piece, up to one more call per piece per
-discussion round and one final call unless using `rule`. The retry allowance applies
+discussion round and one final call unless using `rule`. For a hierarchy allow at most
+one fewer merge than initial readers. For N pieces and R retries this gives a
+conservative bound of `1 + 2N(1 + R)` model calls. The retry allowance applies
 to every call except the scope check. Up to four readers of one audit can run at once.
 Each call uses its own prompt and reasoning budget. Shared references are repeated on
 every call that sees them. The harness has no price table.
@@ -580,14 +668,14 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
 - **Inside the box** every later prompt is checked when its text exists: a reader of `notes` (the
   check before the run is made without the notes, which do not exist yet), a reader's turn in a
   chat (if it does not pass, that reader misses the turn and takes no further part) and the final
-  reader's prompt. If the reports
-  together do not fit, the case ends with "too large for the final reader" and nothing is released.
+  reader's prompt, including each merge in a hierarchy. If the reports
+  still do not fit after the selected recombination method, the case ends with "too large for the final reader" and nothing is released.
   No document, report or turn is truncated to make a later prompt fit.
 - **The warning.** How much readers will write is not known before they write. The wording asks for
-  a size: about 400 words for `findings`, the share `keep` for `passages` and `summary`, about
+  a size: about 400 words for `findings` or `evidence`, the share `keep` for `passages` and `summary`, about
   1500 words for `notes`, about 150 words for a message in a chat. For `answer` and `own task` it asks for none, and the estimate
   takes a report as 3,000 characters, which is a guess. If the reports would not fit the final
-  reader on paper (every reader writing as much as it is asked to), the intake prints a warning
+  reader on paper without hierarchy (every reader writing as much as it is asked to), the intake prints a warning
   and goes on, because readers often write less.
 
 **Advanced setting.** `buffer` is the whole percentage of remaining input space
@@ -605,7 +693,7 @@ withholds the references from the final reader.
 
 ## What this release cannot do
 
-- Everything the readers hand forward must fit one final reader. There is no combining in rounds.
+- A hierarchy can still fail if the reports are too large to combine or a merger runs out of budget.
 - The data of a case is one text held in memory, and the pieces are a second copy of it.
 - The harness stops waiting for a stage after two hours, and the box goes on making calls (and they
   go on being paid for) until the stage ends. Reading, the chat and the final reader are one stage. So a mix

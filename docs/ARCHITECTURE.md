@@ -197,6 +197,10 @@ it is on the to-do list. Known so far:
   reader failed (the two words above, and "too large"). This replica is the transparent mode and
   holds synthetic data only. For private data the step outputs must be closed, and then none of
   that can be written; the audit and the harness work without it.
+- Adaptive grouping (2026-12-12). The hierarchical option consolidates reports inside
+  the signed Final Reader step. The duration of the query can vary with the number and
+  size of reports and the grouping. No intermediate summaries or activity counters
+  are returned. See [the design](specs/2026-12-12-evidence-and-hierarchical-recombination-final.md).
 - The size of the data, by timing. A chunked audit makes one call per piece, so the length of the
   query stage shows roughly how large the data is, and a group chat that may end early shows
   something about what was said. A fixed number of rounds or calls would not hide either,
