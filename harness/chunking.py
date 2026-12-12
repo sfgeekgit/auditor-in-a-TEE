@@ -20,18 +20,19 @@ of them may exist; production must close the step outputs, and then read_trace f
 everything else still works (the intake never needs the trace).
 
 Not here, on purpose, do not add: a command-line flag for anything about the mix (one setting
-would have two sources), named methods that bundle the three choices, a default for `piece` (it
-decides how many model calls a case costs), a guess at tokens per character, cutting anything to
-make it fit, and any judgement of whether a mix is wise (the fit check only refuses a mix that
-cannot run).
+would have two sources), named methods that bundle the three choices, a guess at tokens per
+character, or silently dropping evidence to make a prompt fit.
 """
 import json, textwrap
+from collections import Counter
 from pathlib import Path
 
 CHUNK = Path(__file__).resolve().parent / "chunk"
 COMMON = (CHUNK / "common.py").read_text(encoding="utf-8")
+PIECES = (CHUNK / "pieces.py").read_text(encoding="utf-8")
 common = {}                                  # the functions of chunk/common.py, the same text the box runs
 exec(compile(COMMON, "chunk/common.py", "exec"), common)
+exec(compile(PIECES, "chunk/pieces.py", "exec"), common)
 FIXED_STRINGS = common["FIXED_STRINGS"]      # the five ways plan code ends a case; written once, in chunk/common.py
 
 # How many model calls one chunked audit keeps open at once. Why four: OpenRouter sets the worst-case
@@ -41,6 +42,9 @@ FIXED_STRINGS = common["FIXED_STRINGS"]      # the five ways plan code ends a ca
 READERS_AT_ONCE = 4
 # The size rule's allowance, in tokens, for what a provider adds around a message.
 FRAME_TOKENS = 200
+# Starting points from a few runs. A reader can exhaust its reasoning budget even when its input fits.
+DEFAULT_PIECE = 100_000
+MODEL_PIECES = {"gemma4-31b": 150_000}
 # What the wording asks the readers to write, in characters. Used only for the estimates printed
 # before a run (and, from the group chat on, for deciding when a chat is full). If a wording file
 # changes the number of words it asks for, change the matching number here.
@@ -57,9 +61,9 @@ NOTES_CHARS = 10000        # about 1500 words (read_notes.txt): the running note
 OPTIONS = {
     "split": {
         "consecutive": {"needs": [], "gives": ["pieces", "in order"],
-                        "says": "pieces in the order of the data, cut at natural places, with an optional overlap"},
+                        "says": "pack one or many files in order and split long files automatically, with optional overlap"},
         "files": {"needs": [], "gives": ["pieces", "in order"],
-                  "says": "the author hands each case over already in pieces: a folder per case, one file per piece"},
+                  "says": "keep files separate. Warn and subdivide an oversized file unless strict = yes"},
         "interleaved": {"needs": [], "gives": ["pieces"],
                         "says": "every k-th part of the data goes to the same piece, so each piece is a spread of the whole"},
     },
@@ -69,9 +73,9 @@ OPTIONS = {
         "own task": {"needs": ["pieces"], "gives": ["words"],
                      "says": "each reader does the task that the test's author wrote in reader_task.txt"},
         "answer": {"needs": ["pieces"], "gives": ["words", "answers"],
-                   "says": "each reader answers the whole audit for its piece alone, in the audit's own answer format"},
+                   "says": "each reader answers for its piece using any case references, in the audit's own format"},
         "passages": {"needs": ["pieces"], "gives": ["words"],
-                     "says": "each reader copies out, word for word, the passages that matter most; each copy is checked against the piece"},
+                     "says": "each reader copies out, word for word, the passages that matter most; check copies against its piece and case references"},
         "summary": {"needs": ["pieces"], "gives": ["words"],
                     "says": "each reader retells its whole piece in fewer words"},
         "notes": {"needs": ["pieces", "in order"], "gives": ["words"],
@@ -94,21 +98,28 @@ STEPS = ["split", "read", "recombine"]
 # A setting is a whole number with `low` and `high`, or one of `choices`, or a `share` (a number above 0
 # and below 1), or a `text`. `default` None means required; a text that is not given is "".
 SETTINGS = {
-    "piece": {"of": [("split", "consecutive"), ("split", "interleaved")], "default": None, "low": 2000, "high": None,
-              "says": "the largest size of a piece, in characters; required, no default"},
-    "overlap": {"of": [("split", "consecutive")], "default": 0, "low": 0, "high": None,
+    "piece": {"of": None, "default": "auto", "low": 2000, "high": None,
+              "says": "auto (default) or a cap in characters, at least 2000. Limited by available room"},
+    "strict": {"of": [("split", "files")], "default": "no", "choices": ["yes", "no"],
+               "says": "yes requires one piece per ordinary file or fails preflight. Default no"},
+    "final_shared": {"of": [("recombine", "final reader"), ("recombine", "discussion")],
+                     "default": "yes", "choices": ["yes", "no"],
+                     "says": "send the case references to the final reader too (default yes)"},
+    "overlap": {"of": [("split", "consecutive"), ("split", "files")], "default": 0, "low": 0, "high": None,
                 "says": "how many characters of the piece before are repeated at the start of each piece, 0 to half of piece; default 0"},
-    "boundary": {"of": [("split", "consecutive"), ("split", "interleaved")], "default": "", "text": True,
+    "boundary": {"of": None, "default": "", "text": True,
                  "says": 'a text that starts a line wherever a new record or section begins; cuts are placed at such lines where the '
                          'size allows. Written in double quotes if it ends in a space: boundary = "### ". Default none'},
     "shared": {"of": [("split", "files")], "default": "", "text": True,
-               "says": "the name of one file, present in every case's folder, that every reader is given beside its own piece; default none"},
+               "says": "legacy single filename for split = files. For any split use a shared/ folder instead"},
     "keep": {"of": [("read", "passages"), ("read", "summary")], "default": 0.1, "share": True,
              "says": "the share of its piece that a reader hands forward, above 0 and below 1; default 0.1 (a request, not enforced)"},
     "rounds": {"of": [("recombine", "discussion")], "default": 10, "low": 1, "high": 50,
                "says": "the largest number of rounds of a group chat, 1 to 50; default 10 (a chat may end before it)"},
     "agreement": {"of": [("read", "own task")], "default": "shown", "choices": ["shown", "hidden"],
                   "says": "shown or hidden: whether the readers are shown the audit agreement (the final reader always is); default shown"},
+    "buffer": {"of": None, "default": 20, "low": 0, "high": 99,
+               "says": "advanced, percent of remaining input space to reserve (0 to 99, default 20)"},
     "retries": {"of": None, "default": 0, "low": 0, "high": 3,
                 "says": "for every mix: how many more times a model call is made when it failed or ran out of budget, 0 to 3; default 0"},
 }
@@ -210,7 +221,7 @@ def read_method(folder):
                 step = s["of"][0][0]
                 return f"chunking.txt line {at[name]}: {name} belongs to {owners}, not to {step} = {method[step]}"
             continue
-        if name not in values:
+        if name not in values or (name == "piece" and values[name] == "auto"):
             if s["default"] is None:
                 step = s["of"][0][0]
                 return f"chunking.txt: no line for {name} ({step} = {method[step]} needs it)"
@@ -240,7 +251,7 @@ def read_method(folder):
         if method[name] is None or method[name] < s["low"] or (s["high"] is not None and method[name] > s["high"]):
             limit = f"at least {s['low']}" if s["high"] is None else f"from {s['low']} to {s['high']}"
             return f"chunking.txt line {at[name]}: {name} = {values[name]} must be a whole number, {limit}"
-    if method.get("overlap", 0) > method.get("piece", 0) // 2:
+    if method["piece"] != "auto" and method.get("overlap", 0) > method["piece"] // 2:
         return (f"chunking.txt line {at['overlap']}: overlap = {method['overlap']} must be a whole number from 0 to half of piece "
                 f"({method['piece'] // 2})")
     # The fit check: everything an option needs must be among the things the step before it gives.
@@ -271,31 +282,29 @@ def read_method(folder):
 
 
 def case_files(folder, shared=""):
-    """A case handed over as files (split = files): (one line naming a problem, or None; the files as
-    [(name, text)] in the order of their names). Only the files directly in the case's folder count; a
-    file whose name starts with a dot is ignored. Read the way the CLI reads an upload, so the sizes
-    checked here are the sizes the box will see. `shared` is the name of the file every reader is given,
-    if the folder names one: every case must hold it, beside at least one file that is a piece."""
+    """Collect the visible UTF-8 evidence and references in case-relative path order."""
     folder, files = Path(folder), []
-    for path in sorted(folder.iterdir(), key=lambda p: p.name):
-        if path.name.startswith("."):
+    if shared and (folder / "shared").is_dir():
+        return f"bundles/{folder.name}/ uses both shared/ and shared = {shared}. Choose one", None
+    for path in sorted(folder.rglob("*"), key=lambda p: p.relative_to(folder).as_posix()):
+        rel = path.relative_to(folder)
+        if path.is_dir() or any(part.startswith(".") for part in rel.parts):
             continue
-        where = f"bundles/{folder.name}/{path.name}"
-        if path.is_dir():
-            return f"{where} is a folder; only the files directly in a case's folder are its pieces", None
+        name = rel.as_posix()
+        where = f"bundles/{folder.name}/{name}"
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             return f"{where} is not text (the files of a case must be UTF-8 text)", None
+        except OSError as e:
+            return f"{where} cannot be read ({e.strerror})", None
         if not text.strip():
-            return f"{where} is empty; every file of a case is one piece for one reader", None
-        files.append((path.name, text))
-    if not files:
-        return f"bundles/{folder.name}/ holds no file", None
+            return f"{where} is empty", None
+        files.append((name, text))
     if shared and shared not in [name for name, text in files]:
         return f"bundles/{folder.name}/ has no file {shared}, which chunking.txt names as the file every reader is given (shared)", None
-    if shared and len(files) == 1:
-        return f"bundles/{folder.name}/ holds only the shared file {shared}, and so no piece", None
+    if not any(not common["is_reference"](name, shared) for name, _ in files):
+        return f"bundles/{folder.name}/ needs at least one ordinary evidence file", None
     return None, files
 
 
@@ -312,13 +321,17 @@ def read_texts(folder):
             "hints": text("chunking_hints.txt"), "task": text("reader_task.txt"), "schema": text("schema.json")}
 
 
-def settings(method, model_window, max_tokens, texts):
+def settings(method, model_window, max_tokens, texts, model=None, directory=False):
     """SETTINGS of the plan's programs: the mix, the numbers of the size rule, the wording and the
     author's texts (`texts`, from read_texts). All of it goes into the signed plan."""
     wording = lambda name: (CHUNK / "wording" / f"{name}.txt").read_text(encoding="utf-8")
     task = {"own task": "read_own"}.get(method["read"], "read_" + method["read"])
+    cap = method.get("piece", "auto")
     return {"split": method["split"], "read": method["read"], "recombine": method["recombine"],
-            "piece": method.get("piece"), "overlap": method.get("overlap", 0), "boundary": method.get("boundary") or None,
+            "directory": directory or method["split"] == "files", "strict": method.get("strict") == "yes",
+            "buffer": method.get("buffer", 20), "final_shared": method.get("final_shared", "yes") == "yes",
+            "piece": MODEL_PIECES.get(model, DEFAULT_PIECE) if cap == "auto" else cap,
+            "overlap": method.get("overlap", 0), "boundary": method.get("boundary") or None,
             "shared": method.get("shared", ""),
             "rounds": method.get("rounds"), "message_chars": MESSAGE_CHARS, "retries": method.get("retries", 0),
             "keep": method.get("keep", 0.1),
@@ -334,7 +347,10 @@ def settings(method, model_window, max_tokens, texts):
 
 def step_code(program, S):
     """The code of one plan step: the settings line, the shared lines, the program."""
-    return f"SETTINGS_TEXT = {json.dumps(S)!r}\n" + COMMON + "\n" + (CHUNK / program).read_text(encoding="utf-8")
+    source = COMMON
+    if program == "split.py" or (S.get("read") == "passages" and program in ("discuss.py", "final.py")):
+        source += "\n" + PIECES
+    return f"SETTINGS_TEXT = {json.dumps(S)!r}\n" + source + "\n" + (CHUNK / program).read_text(encoding="utf-8")
 
 
 def run_step(code, **names):
@@ -347,7 +363,7 @@ def run_step(code, **names):
 
 def split_data(S, data):
     """The pieces the box will make of this data: the Split step, run here."""
-    return json.loads(run_step(step_code("split.py", S), data1=data))
+    return common["split"](S, data)
 
 
 def calls_per_case(method, pieces):
@@ -357,44 +373,50 @@ def calls_per_case(method, pieces):
     return 1 + (pieces + pieces * method.get("rounds", 0) + (method["recombine"] != "rule")) * (1 + method.get("retries", 0))
 
 
-def check_sizes(method, cases, windows, max_tokens, texts):
-    """The size checks before any paid call. `cases` is {case id: the data as it will be uploaded},
-    `windows` is {model: context window in tokens}. Every reader's first prompt is built in full,
-    exactly as the box will build it, and put to the size rule for every model of the run.
-    Returns (one line naming a prompt that does not fit, or None; the numbers the intake prints)."""
-    smallest = min(windows, key=windows.get)
-    S = settings(method, windows[smallest], max_tokens, texts)
-    counts, size = {}, 0
-    for case, data in cases.items():
-        pieces, shared = common["pieces_and_shared"](json.dumps(split_data(S, data)))
-        counts[case] = len(pieces)
-        # On paper: what the final reader would hold if every reader wrote as much as the wording asks.
-        # For passages and summary that is the share `keep` of the piece; for the others a fixed number.
-        if method["recombine"] != "rule":
-            asked = lambda p: (int(len(p["text"]) * method["keep"]) if "keep" in method
-                               else NOTES_CHARS if method["read"] == "notes" else REPORT_CHARS)
-            paper = [{"n": p["n"], "where": p["where"], "status": "read", "report": "x" * asked(p)} for p in pieces]
-            size = max(size, len(common["final_prompt"](S, paper).encode("utf-8", "replace")))
-        for piece in pieces:
-            prompt = common["reader_prompt"](S, piece, len(pieces), shared)
-            if not common["fits"](S, prompt):
-                size = len(prompt.encode("utf-8", "replace"))
-                advice = ("A file is never cut: hand the case over in smaller files, or use a smaller --max-tokens or a model "
-                          "with a larger window" if method["split"] == "files" else
-                          "Use a smaller piece, a smaller --max-tokens or a model with a larger window")
-                return (f"{case}: the prompt of the reader of piece {piece['n']} of {len(pieces)} ({piece['where']}) is "
-                        f"{size} bytes and does not fit {smallest} (window {windows[smallest]} tokens, budget {max_tokens}; "
-                        f"a prompt may have {windows[smallest] - max_tokens - FRAME_TOKENS} bytes). {advice}"), None
-    # Would the reports fit the final reader, on paper? With recombine = rule there is no final reader,
-    # and so nothing to estimate for one. The chat is left out: it ends by itself before the room is used up.
-    most = max(counts.values(), default=0)
-    room = windows[smallest] - max_tokens - FRAME_TOKENS
-    warning = None if size <= room else (
-        "WARNING: if every reader hands forward as much as it is asked to, the final reader cannot hold it "
-        f"(about {size} bytes, room for {room} on {smallest}). Such a case ends with nothing released, "
-        "after its readers have been paid for.")
-    return None, {"pieces_min": min(counts.values(), default=0), "pieces_max": most,
-                  "calls": sum(calls_per_case(method, n) for n in counts.values()), "warning": warning}
+def check_sizes(method, cases, windows, max_tokens, texts, directories=()):
+    """Rehearse each signed split locally. All diagnostics come from the prepared inputs."""
+    counts, warnings = [], []
+    for model, window in windows.items():
+        default = MODEL_PIECES.get(model, DEFAULT_PIECE)
+        if method["piece"] != "auto" and method["piece"] > default:
+            warnings.append(f"WARNING: piece = {method['piece']} exceeds the {default}-character default for {model}. "
+                            "Readers have exhausted their reasoning budget on large pieces in previous runs. "
+                            "Larger pieces may increase that risk. Continuing subject to the prompt size limit.")
+        room = window - max_tokens - FRAME_TOKENS
+        largest = 0
+        for case, data in cases.items():
+            S = settings(method, window, max_tokens, texts, model, case in directories)
+            try:
+                pieces = split_data(S, data)
+            except ValueError as e:
+                return f"{case} on {model}: {e}", None
+            shared = pieces.pop(0) if pieces and pieces[0]["n"] == 0 else None
+            counts.append(len(pieces))
+            if method["split"] == "files":
+                for where, n in Counter(p["where"] for p in pieces).items():
+                    if n > 1:
+                        warnings.append(f"WARNING: {case}, {where} on {model} needs {n} pieces. "
+                                        "split = files keeps them separate from other files.")
+            for piece in pieces:
+                if not common["fits"](S, common["reader_prompt"](S, piece, len(pieces), shared)):
+                    return f"{case}: {piece['where']} does not fit {model}. Reduce piece or --max-tokens", None
+            if method["recombine"] == "rule":
+                continue
+            # Check the fixed part separately. How much readers will write is only an estimate.
+            paper = [dict(n=p["n"], where=p["where"], status="read", report="") for p in pieces]
+            chat = {"rounds": []} if method["recombine"] == "discussion" else None
+            fixed = len(common["final_prompt"](S, paper, chat, shared).encode())
+            if fixed > room:
+                return f"{case}: the fixed final prompt does not fit {model}. Check references and --max-tokens", None
+            requested = (NOTES_CHARS if method["read"] == "notes" else
+                         sum(int(len(p["text"]) * method["keep"]) if "keep" in method else REPORT_CHARS for p in pieces))
+            largest = max(largest, fixed + requested)
+        if largest > room:
+            warnings.append("WARNING: if every reader hands forward as much as it is asked to, the final reader cannot hold it "
+                            f"(about {largest} bytes, room for {room} on {model}). Such a case ends with nothing released, "
+                            "after its readers have been paid for.")
+    return None, {"pieces_min": min(counts, default=0), "pieces_max": max(counts, default=0),
+                  "calls": sum(calls_per_case(method, n) for n in counts), "warning": "\n".join(warnings) or None}
 
 
 def describe(method):
@@ -408,26 +430,26 @@ def describe(method):
 
 def how_read(method):
     """The sentence of the plan's summary that says how the export is read (plan_bench.yaml, HOW_READ)."""
+    start = "It then cuts the export into pieces and gives each piece and any case references to a separate reader"
     if method["recombine"] == "rule":
-        return ("It then cuts the export into pieces, has a separate reader answer the audit for each piece, with the "
-                "agreement and the reply instructions, and combines those answers field by field by a fixed rule, with no model")
-    talk = ", lets the readers discuss what they found in rounds," if method["recombine"] == "discussion" else ","
-    return (f"It then cuts the export into pieces, gives each piece to a separate reader{talk} and has a final "
-            "reader answer from what the readers hand forward, with the agreement and the reply instructions")
+        return start + " and combines their answers field by field by fixed rules"
+    talk = ", lets the readers discuss their findings," if method["recombine"] == "discussion" else ""
+    refs = " and any case references" if method.get("final_shared", "yes") == "yes" else ""
+    return f"{start}{talk} and has a final reader answer from the reports{refs} under the agreement and reply instructions"
 
 
-def audit_steps(method, model, reasoning, max_tokens, temperature, provider, window, texts):
+def audit_steps(method, model, reasoning, max_tokens, temperature, provider, window, texts, directory=False):
     """The text of the plan steps that take the place of the query step of plan_bench.yaml, and the
     number of the step whose output the egress filter must read. Every Python step is compiled
     before this returns, so a plan with a syntax error can never be sent."""
-    S = settings(method, window, max_tokens, texts)
+    S = settings(method, window, max_tokens, texts, model, directory)
     asking = (f'    model: "{model}"\n    max_tokens: {max_tokens}\n    reasoning: {reasoning}\n'
               f"    temperature: {json.dumps(temperature)}\n    provider: {json.dumps(provider)}\n    inputs: [ask]\n")
     steps = [
         ("Split", "split.py", "", "Cuts the export into pieces by the signed rule. No model call. Output is held inside the TEE."),
         ("Readers", "read.py", asking, "Gives each piece to its own reader, one model call per piece, a few at a time. "
                                        "A reader that fails is recorded as such and does not fail the audit."),
-        ("Final Reader", "final.py", asking, "One model call that sees what the readers handed forward, never the export, "
+        ("Final Reader", "final.py", asking, "One model call that sees the reports and any selected case references, "
                                              "and answers in the agreed JSON format. Output is held inside the TEE until the egress filter passes."),
     ]
     if method["recombine"] == "discussion":   # the group chat, before the final reader
@@ -557,7 +579,7 @@ def write_trace(path, case, model, method, trace, released, error):
     path.write_text("\n".join(out), encoding="utf-8")
 
 
-def record(run, trace_path, method, line):
+def record(run, trace_path, method, line, S=None, data=None):
     """After a chunked case: add `coverage` and `chat` to its results line, write its trace file, and
     return the words the intake prints about the reading. When the box's reply does not hold the outputs
     of the query steps (as in production), both fields are None, no trace file is written, and the line is
@@ -570,6 +592,12 @@ def record(run, trace_path, method, line):
     line["coverage"] = trace["coverage"] if trace else None
     line["chat"] = trace["chat"] if trace else None
     if trace:
+        if method["read"] == "passages" and S and data:
+            # The local trace is optional. Losing the upload must not discard a released answer.
+            try:
+                trace["reports"] = common["marked_reports"](S, data.read_text(encoding="utf-8"), trace["reports"])
+            except (OSError, ValueError, IndexError, KeyError):
+                return coverage_words(line["coverage"], line["error"]) + chat_words(line["chat"])
         write_trace(Path(trace_path), line["case_id"], line["auditor"].split(":", 1)[1], method, trace, line["raw"], line["error"])
     return coverage_words(line["coverage"], line["error"]) + chat_words(line["chat"])
 

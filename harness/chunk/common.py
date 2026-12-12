@@ -39,9 +39,9 @@ MARKS = ("- Your piece holds parts from all over the records, not one stretch of
 WHAT = {   # the sentence that tells the final reader what kind of thing the readers handed forward
     "findings": "Each reader reported what its piece shows.",
     "own task": "Each reader was given a task written by the author of this audit. What each reader wrote is below.",
-    "answer": "Each reader answered the audit for its piece alone.",
-    "passages": ("Each reader was asked to copy out, word for word, the passages of its piece that matter most. "
-                 "Under each passage the audit software says whether it found that passage word for word in the piece."),
+    "answer": "Each reader answered for the events in its piece, using any case references.",
+    "passages": ("Each reader copied passages from its piece or the case references. "
+                 "Under each passage the audit software says where the words were found, ignoring whitespace differences."),
     "summary": "Each reader retold its piece in fewer words.",
     "notes": "The readers worked in order and kept one set of notes, rewritten after every piece.",
 }
@@ -64,9 +64,15 @@ def hints_block(S):
 
 def pieces_and_shared(split_output):
     """The Split step's output as (the pieces, the shared material or None). The shared material is the
-    entry with the number 0: with split = files and `shared`, the one file every reader is given."""
+    entry numbered zero, containing all the references given to each reader."""
     entries = json.loads(split_output)
     return [e for e in entries if e["n"] > 0], next((e for e in entries if e["n"] == 0), None)
+
+
+def shared_block(shared):
+    if not shared:
+        return ""
+    return "\nMATERIAL THAT EVERY READER IS GIVEN (%s)\n\n%s\n" % (shared["where"], shared["text"])
 
 
 def reader_start(S, piece, count, shared=None):
@@ -76,7 +82,7 @@ def reader_start(S, piece, count, shared=None):
     return fill(S["wording"]["reader_start"], {
         "AGREEMENT": S["agreement"].rstrip("\n") if S["agreement_shown"] else "", "COUNT": str(count), "NUMBER": str(piece["n"]),
         "WHERE": piece["where"], "MARKS": MARKS if S["split"] == "interleaved" else "", "HINTS": hints_block(S), "PIECE": piece["text"],
-        "SHARED": "\nMATERIAL THAT EVERY READER IS GIVEN (%s)\n\n%s\n" % (shared["where"], shared["text"].strip("\n")) if shared else "",
+        "SHARED": shared_block(shared),
         }).lstrip("\n")
 
 
@@ -89,18 +95,21 @@ def reader_prompt(S, piece, count, shared=None, notes=None):
         "NOTES": notes.strip("\n") if notes else "(There are no notes yet. You are the first reader.)"})
 
 
-def mark_passages(report, piece):
-    """read = passages: the reader's report with a line under each passage that says whether the passage
-    stands word for word in the piece. Passages are what the reader put between lines of three dashes.
-    Differences in white space (line breaks, indents) are not counted. So the final reader sees
-    quotations chosen by a model, each marked as found or not. Nothing is removed or corrected."""
+def mark_passages(report, spans, references):
+    """Match only within a source the reader saw. Never search generated labels or join unrelated spans."""
     squeeze = lambda text: " ".join(text.split())
     if squeeze(report).startswith("Nothing relevant in this piece"):
         return report
-    source = squeeze(piece)
-    passages = [p.strip("\n") for p in re.split(r"(?m)^[ \t]*-{3,}[ \t]*$", report) if p.strip()]
-    return "\n---\n".join(p + ("\n[found word for word in the piece]" if squeeze(p) in source
-                                 else "\n[NOT found word for word in the piece]") for p in passages)
+    sources = [("the piece", squeeze(text)) for text in spans] + references
+    marked = []
+    for passage in re.split(r"(?m)^[ \t]*-{3,}[ \t]*$", report):
+        if passage.strip():
+            words = squeeze(passage)
+            matches = dict.fromkeys(name for name, text in sources if words in text)
+            mark = ("found word for word in " + ", ".join(matches) if matches else
+                    "NOT found word for word in the piece" + (" or references" if references else ""))
+            marked.append(passage.strip("\n") + "\n[" + mark + "]")
+    return "\n---\n".join(marked)
 
 
 def answer_of(reply, schema):
@@ -200,7 +209,7 @@ def turn_prompt(S, piece, count, reports, rounds, shared=None):
         "DISCUSSION": discussion_text(rounds) or "(Nothing has been said yet. This is the first round.)"})
 
 
-def final_prompt(S, reports, discussion=None):
+def final_prompt(S, reports, discussion=None, shared=None):
     """The final reader's prompt: the agreement, what the readers handed forward (with the whole
     discussion, when there was one), the output instructions."""
     said = ""
@@ -211,6 +220,7 @@ def final_prompt(S, reports, discussion=None):
                 % (discussion_text(discussion["rounds"]) or "(The readers said nothing to each other.)"))
     return fill(S["wording"]["final"], {
         "AGREEMENT": S["agreement"].rstrip("\n"), "WHAT": WHAT[S["read"]], "HINTS": hints_block(S),
+        "SHARED": shared_block(shared) if S["final_shared"] else "",
         "REPORTS": reports_text(S, reports), "DISCUSSION": said,
         "OUTPUT_INSTRUCTIONS": S["output_instructions"].rstrip("\n")})
 # ---- end of chunk/common.py ----------------------------------------------------------------

@@ -9,9 +9,9 @@
                                                             # them: bench-dev/jiaming-promoted-f0*  benchmarks/*  f{01..30}
     python3 bench_intake.py --help                          # usage and the served models
 
-The folder is one of Evgeniia's built benchmarks (slbench-pilot, benchmarks/<name>/): bundles/<case_id>.md,
-audit_agreement.txt, output_instructions.txt, cases.csv, schema.json, grader.txt, plus the answer keys and
-side files her grader reads. This is the standard way to run audits; see docs/EXTENDING.md, "Benchmark intake",
+The folder holds cases.csv, audit_agreement.txt, output_instructions.txt, schema.json, grader.txt
+and the evidence in bundles/<case_id>.md. Chunked tests also accept bundles/<case_id>/ with
+several files and optional shared/ references. See docs/EXTENDING.md, "Benchmark intake",
 for the design and the reasons (pipeline.sh and sweep.sh are deprecated).
 
 A folder may also hold pointers.txt, which names parts that live somewhere else, one per line as
@@ -21,8 +21,8 @@ without holding copies. See resolve_pointers below and docs/EXTENDING.md, "Shari
 A folder may also hold chunking.txt, which says how the test is chunked: one choice each for how to split
 the data into pieces, how the readers read them and how the results are recombined. Such a folder is run as
 a chunked audit: still one signed plan and one results line per case, but inside the box the data is cut
-into pieces, each piece is read by its own model call, and a final reader answers from what the readers
-handed forward. A folder without the file runs in one pass, exactly as before. Everything about it is in
+into pieces, each piece is read with any shared references, and a final reader or a rule
+combines the reports. A folder without the file runs in one pass, exactly as before. Everything about it is in
 chunking.py (the harness side), chunk/ (the code that runs inside the box) and docs/EXTENDING.md, "Chunked
 audits". Nothing about chunking is a flag: the mix belongs to the test, so it is in the test folder.
 
@@ -45,7 +45,7 @@ One invocation:
      that window, one failure every few seconds (twelve kimi batches at once lost 60 cases that way on
      2026-11-06). The intake does not tell failure kinds apart: two idle minutes after a thinking-budget
      or filter failure cost nothing;
-  4. runs grader.txt's command from her repo root with --out <batch>;
+  4. runs grader.txt's command with --out <batch> (a local ./grade.py can run from the batch);
   5. writes batch.json and exits nonzero if any case did not complete or the grader failed.
 
 `sweep` in place of a model runs the same cases on every model in the box's MODELS table that Tinfoil serves
@@ -104,7 +104,7 @@ from pathlib import Path
 import chunking
 
 HERE = Path(__file__).resolve().parent
-SLBENCH_REPO = Path("/opt/loyalty/slbench-pilot")         # her clone; grader commands run from its root
+SLBENCH_REPO = Path("/opt/loyalty/slbench-pilot")         # working directory for legacy graders
 BOX_MODELS_FILE = HERE.parent / "webapp" / "dsl_executor.py"
 
 
@@ -173,12 +173,12 @@ QUERY_STEP = re.compile(r"^  # >>> QUERY STEP.*?^  # <<< QUERY STEP[^\n]*\n", re
 ONE_PASS_READ = "It then reads the whole export with the agreement and the reply instructions"
 ONE_PASS_DATA = ("A lab's audit export: markdown records (model registry, datasets, jobs, change requests, "
                  "reviews, incidents, evaluations, deployments, chat), one bundle per case.")
-FILES_DATA = ("A lab's audit export, handed over in pieces: a JSON list that holds the name and the text of each "
-              "file of the case, in the order of the file names. Each file is one piece for one reader.")
+FILES_DATA = ("A lab's audit export as a JSON list of case-relative names and texts. The plan separates "
+              "the case references from the ordinary evidence before assigning pieces.")
 
 
 def fill_plan(template, name, model, agreement, instructions, schema_text, reasoning="on", max_tokens=QUERY_MAX_TOKENS,
-              temperature=None, provider=None, method=None, texts=None):
+              temperature=None, provider=None, method=None, texts=None, directory=False):
     """plan_bench.yaml with every placeholder replaced; the result is an ordinary plan.
 
     Without a mix (`method`, what chunking.txt says) this is the one-pass plan, as before. With one, the
@@ -209,9 +209,9 @@ def fill_plan(template, name, model, agreement, instructions, schema_text, reaso
     if not method:
         return filled(template, 1, ONE_PASS_READ, ONE_PASS_DATA)
     steps, answer_step = chunking.audit_steps(method, model, reasoning, max_tokens, temperature, provider,
-                                              MODELS[model]["context"], texts)
+                                              MODELS[model]["context"], texts, directory)
     head, tail = QUERY_STEP.split(template)
-    data = FILES_DATA if method["split"] == "files" else ONE_PASS_DATA
+    data = FILES_DATA if directory or method["split"] == "files" else ONE_PASS_DATA
     return (filled(head, answer_step, chunking.how_read(method), data) + steps
             + filled(tail, answer_step, chunking.how_read(method), data))
 
@@ -260,6 +260,16 @@ def resolve_pointers(folder, batch):
 
 
 def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS, temperature=None, provider=None):
+    """Return only the local error, if any. The intake also uses the prepared settings."""
+    return prepare(batch, model, reasoning, max_tokens, temperature, provider)[0]
+
+
+def prepare(batch, model, reasoning, max_tokens, temperature, provider):
+    err = check_inputs(batch, model, reasoning, max_tokens, temperature, provider)
+    return (err, None, None, None) if err else chunking_of(batch, model, max_tokens)
+
+
+def check_inputs(batch, model, reasoning, max_tokens, temperature, provider):
     missing = [f for f in REQUIRED if not (batch / f).exists()]
     if missing:
         return "missing from the benchmark folder: " + ", ".join(missing)
@@ -290,7 +300,7 @@ def preflight(batch, model, reasoning="on", max_tokens=QUERY_MAX_TOKENS, tempera
     absent = [c for c in cases if not (batch / "bundles" / f"{c}.md").exists() and not (batch / "bundles" / c).is_dir()]
     if absent:
         return f"{len(absent)} case(s) in cases.csv have no bundle, first: {absent[0]}"
-    return chunking_of(batch, model, max_tokens)[0]   # last: these checks need the cases and the model to be known good
+    return None
 
 
 def chunking_of(batch, model, max_tokens):
@@ -301,41 +311,49 @@ def chunking_of(batch, model, max_tokens):
     of every case is built and put to the size rule for every model of the run (chunking.check_sizes).
     All before any paid call; --dry-run covers it because preflight ends here.
 
-    A case is one file, bundles/<case>.md, except with `split = files`, where the author hands every case
-    over already in pieces: a folder bundles/<case>/ with one file per piece. The wrong form is a mistake
-    either way, found here.
+    Resolve the input form per case. A plain export may itself contain JSON.
     """
     method = chunking.read_method(batch)
     if isinstance(method, str):
         return method, None, None, None
-    as_files = bool(method) and method["split"] == "files"
-    cases = {}
-    for c in read_cases(batch):
-        if as_files and not (batch / "bundles" / c).is_dir():
-            return (f"{c}: split = files needs every case as a folder of files, bundles/{c}/ with one file per piece; "
-                    f"this case is the single file bundles/{c}.md"), None, None, None
-        if not as_files and not (batch / "bundles" / f"{c}.md").exists():
-            return (f"{c}: this case is a folder of files, bundles/{c}/, which only split = files reads; "
-                    + (f"chunking.txt says split = {method['split']}" if method else "the folder has no chunking.txt")), None, None, None
-        if method:
-            err, cases[c] = case_data(batch, c, method)
-            if err:
-                return f"{c}: {err}", None, None, None
+    cases, directories = {}, set()
+    for case in read_cases(batch):
+        flat = (batch / "bundles" / f"{case}.md").is_file()
+        directory = (batch / "bundles" / case).is_dir()
+        if not method:
+            if not flat:
+                return f"{case}: a one-pass test needs bundles/{case}.md", None, None, None
+            continue
+        if directory and flat:
+            return f"{case}: both bundles/{case}/ and bundles/{case}.md exist. Choose one", None, None, None
+        if method["split"] == "files" and not directory:
+            return f"{case}: split = files needs a case folder, bundles/{case}/", None, None, None
+        if directory:
+            directories.add(case)
+        err, cases[case] = case_data(batch, case, method)
+        if err:
+            return f"{case}: {err}", None, None, None
     if method is None:
         return None, None, None, None
     texts = chunking.read_texts(batch)
     windows = {m: MODELS[m]["context"] for m in (SWEEP_MODELS if model == SWEEP else [model])}
-    err, numbers = chunking.check_sizes(method, cases, windows, max_tokens, texts)
+    err, numbers = chunking.check_sizes(method, cases, windows, max_tokens, texts, directories)
     return err, method, texts, numbers
 
 
 def case_data(batch, case, method):
-    """(a problem or None, the text uploaded as the lab's data for this case). The one bundle file, or with
-    `split = files` the JSON list made from the files of the case's folder (chunking.upload_of)."""
-    if method and method["split"] == "files":
-        err, files = chunking.case_files(batch / "bundles" / case, method.get("shared", ""))
+    """Read a flat export literally or encode a directory for the box's single input."""
+    folder = batch / "bundles" / case
+    if method and folder.is_dir():
+        err, files = chunking.case_files(folder, method.get("shared", ""))
         return err, None if err else chunking.upload_of(files)
-    return None, (batch / "bundles" / f"{case}.md").read_text(encoding="utf-8")
+    try:
+        data = (batch / "bundles" / f"{case}.md").read_text(encoding="utf-8")
+    except (UnicodeDecodeError, OSError):
+        return f"cannot read bundles/{case}.md as UTF-8 text", None
+    if not data.strip():
+        return f"bundles/{case}.md is empty", None
+    return None, data
 
 
 def read_cases(batch):
@@ -402,16 +420,20 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
         run = HERE / "runs" / f"{stamp}-{tag}"
         (run / "audit").mkdir(parents=True)
         runs.append(run.name)
+        directory = bool(method) and (batch / "bundles" / case_id).is_dir()
         plan_text = fill_plan(template, f"Benchmark {folder.name}: {case_id} on {model}" + (f", repeat {repeat}" if repeats > 1 else ""),
-                              model, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider, method, texts)
+                              model, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider, method, texts, directory)
         if method and chunking.guard(plan_text):   # cannot happen while the code is right; see chunking.guard
             sys.exit(chunking.guard(plan_text))
         (run / "audit" / "plan.yaml").write_text(plan_text, encoding="utf-8")
         bundle = batch / "bundles" / f"{case_id}.md"
         data = bundle
-        if method and method["split"] == "files":   # the author's files, joined into the one text the box takes
+        if directory:   # the author's files, joined into the one text the box takes
             bundle, data = batch / "bundles" / case_id, run / "audit" / "data.json"
-            data.write_text(case_data(batch, case_id, method)[1], encoding="utf-8")
+            err, upload = case_data(batch, case_id, method)
+            if err:
+                sys.exit(err)
+            data.write_text(upload, encoding="utf-8")
         truth = batch / "keys" / f"{case_id}.json"
         if not truth.exists():
             truth = batch / "truth.json"
@@ -441,7 +463,9 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
                 "error": error, "run": run.name}
         reading = ""
         if method:   # the coverage and the trace file come from the step outputs; without them the case is handled like any other
-            reading = ", " + chunking.record(run, batch / "traces" / f"{model}-{case_id}{again}.txt", method, line)
+            S = (chunking.settings(method, MODELS[model]["context"], max_tokens, texts, model, directory)
+                 if method["read"] == "passages" else None)
+            reading = ", " + chunking.record(run, batch / "traces" / f"{model}-{case_id}{again}.txt", method, line, S, data)
         with RESULTS_LOCK, open(results_path, "a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
         write_status(run, "done" if error is None else "failed")
@@ -453,7 +477,7 @@ def audit_lane(model, stamp, folder, batch, results_path, commit, grader_cmd, te
 
 
 def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY_MAX_TOKENS, dry_run=False,
-         temperature=None, provider=None):
+         temperature=None, provider=None, warned=False):
     folder = Path(folder).resolve()
     if not folder.is_dir():
         sys.exit(f"not a directory: {folder}")
@@ -463,7 +487,9 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
         sys.exit(f"batch directory exists, not merging into it: {batch}")
     shutil.copytree(folder, batch)
     shutil.copy(HERE / "question_bench.txt", batch / "question.txt")
-    err = resolve_pointers(folder, batch) or preflight(batch, model, reasoning, max_tokens, temperature, provider)
+    err = resolve_pointers(folder, batch)
+    if not err:
+        err, method, texts, numbers = prepare(batch, model, reasoning, max_tokens, temperature, provider)
     if err:
         shutil.rmtree(batch)
         sys.exit(err)
@@ -485,17 +511,17 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
                 + (f", temperature {temperature}" if temperature is not None else "")
                 + (f", provider {provider}" if provider else ", provider not pinned")
                 + (f", {repeats} repeats" if repeats > 1 else ""))
-    _, method, texts, numbers = chunking_of(batch, model, max_tokens)   # all None for a test that runs in one pass
     chunked = ""
     if method:   # the mix and the estimates, in the dry-run line and in the first line of a real run
         chunked = (f"; CHUNKED: {chunking.describe(method)}; {numbers['pieces_min']} to {numbers['pieces_max']} pieces a case; "
-                   f"at most {numbers['calls'] * repeats * len(models)} model calls in all (an estimate of the plan's own calls)")
-        if numbers["warning"]:
+                   f"at most {numbers['calls'] * repeats} model calls in all (an estimate of the plan's own calls)")
+        if numbers["warning"] and not warned:
             print(numbers["warning"], flush=True)
     if dry_run:   # everything a real run checks before its first paid call, plus the plans; nothing is sent to the box
         for m in models:
-            fill_plan(template, "dry run", m, agreement, instructions, schema_text, reasoning, max_tokens, temperature, provider,
-                      method, texts)
+            for directory in {bool(method) and (batch / "bundles" / c).is_dir() for c in cases}:
+                fill_plan(template, "dry run", m, agreement, instructions, schema_text, reasoning, max_tokens, temperature,
+                          provider, method, texts, directory)
         shutil.rmtree(batch)
         print(f"dry run, checks passed: {folder.name} would run {len(cases) * repeats * len(models)} audits "
               f"({len(cases)} cases on {', '.join(models)}; {settings}{chunked}), then grade with: {grader_cmd}", flush=True)
@@ -511,9 +537,12 @@ def main(folder, model="gemma4-31b", repeats=1, reasoning="on", max_tokens=QUERY
     # Grade with the folder's own command. Her commands say `python`, which this server does not have on PATH;
     # the interpreter running this script is used instead. Everything else in the command is hers.
     cmd = shlex.split(grader_cmd)
+    cwd = SLBENCH_REPO
     if cmd and cmd[0] in ("python", "python3"):
         cmd[0] = sys.executable
-    grader = subprocess.run(cmd + ["--out", str(batch)], cwd=SLBENCH_REPO, capture_output=True, text=True)
+        if len(cmd) >= 2 and cmd[1].startswith("./") and (batch / cmd[1]).is_file():
+            cwd = batch  # an explicitly local Python grader travels with a portable example
+    grader = subprocess.run(cmd + ["--out", str(batch)], cwd=cwd, capture_output=True, text=True)
     print(grader.stdout, end="", flush=True)
     (batch / "grader.log").write_text(grader.stderr, encoding="utf-8")
     if not (batch / "grade.md").exists():
@@ -580,7 +609,7 @@ def run_set(paths, model, dry_run=False, **settings):
         print(f"{'dry run' if dry_run else 'nothing to run'}: {len(good)} of {len(folders)} folders passed the checks{note}", flush=True)
         return 1 if skipped else 0
     print(f"{len(good)} of {len(folders)} folders passed the checks{note}; running them one after another", flush=True)
-    failed = [f.name for f in good if main(f, model, **settings) != 0]
+    failed = [f.name for f in good if main(f, model, warned=True, **settings) != 0]
     print(f"set finished: {len(good)} folders run, {len(good) - len(failed)} with every audit answered and graded"
           + (f"; not complete: {', '.join(failed)}" if failed else "") + note, flush=True)
     return 1 if failed or skipped else 0
@@ -632,9 +661,18 @@ into pieces inside the box, each piece is read by its own model call, and the re
 recombined into one answer. A folder without the file runs in one pass. The file has one
 `name = value` per line, for example:
     split     = consecutive
-    piece     = 100000
-    read      = own task
+    read      = findings
     recombine = final reader
+
+Several large files for one audit? List the case once in cases.csv. Put the files in
+bundles/<case>/ and any references under bundles/<case>/shared/. All three splits
+accept nested folders. Every reader gets that case's references, including the final
+reader by default. Consecutive packs files together and cuts them automatically.
+Choose files to keep sources apart. Within each file, piece, boundary and overlap
+control cuts. Use strict = yes to require one piece per file or fail preflight.
+Omit piece for the model default or less if space is tight. Check with --dry-run.
+Try: python3 bench_intake.py examples/approvals gemma4-31b --dry-run
+
 With `read = own task` you say what the readers are to do, in your own words, in a file
 reader_task.txt in the folder. That is the usual way when you know what the readers should
 look for; `read = findings` is the harness's own wording for when you do not.

@@ -36,13 +36,15 @@ try:
     pieces, shared = pieces_and_shared(step_1_output)
     pieces = {piece["n"]: piece for piece in pieces}
     reports = json.loads(step_2_output)["reports"]       # not JSON when a step before failed: no call
+    if S["read"] == "passages":
+        reports = marked_reports(S, data1, reports)
     state = {r["n"]: "ask" for r in reports if r["status"] == "read"}    # per reader: ask, quiet or out
     rounds, ended = [], None
     while ended is None:
         asking = [n for n in state if state[n] == "ask"]
         taking_part = [n for n in state if state[n] != "out"]
         room = S["window"] - S["max_tokens"] - S["frame_tokens"] - len(
-            final_prompt(S, reports, {"rounds": rounds}).encode("utf-8", "replace"))
+            final_prompt(S, reports, {"rounds": rounds}, shared).encode("utf-8", "replace"))
         if not asking:
             ended = "quiet"
         elif len(rounds) >= S["rounds"]:

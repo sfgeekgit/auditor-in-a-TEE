@@ -287,12 +287,13 @@ this file. What follows here is for people who change the harness, and holds the
 
 | In the folder | What it is | What the intake does with it |
 |---|---|---|
-| `bundles/<case_id>.md` | one lab export, what the auditor reads | `data1`, one audit per case |
+| `bundles/<case_id>.md` | one flat export | `data1`, one audit per case |
+| `bundles/<case_id>/` | chunked alternative with ordinary files and optional `shared/` | One JSON upload per case, paths sorted before splitting |
 | `audit_agreement.txt` | the claim under audit, word for word (her system message) | start of the query prompt, verbatim |
 | `output_instructions.txt` | the reply schema as prose, word for word | end of the query prompt, verbatim |
 | `schema.json` | the same schema as JSON Schema: keys, types, enums, ranges, closed objects, no lengths | checked by the egress filter inside the box |
-| `cases.csv` | `case_id,approx_tokens`, no labels | the list of audits |
-| `grader.txt` | the grade command without `--out` | run from her repo root after the audits |
+| `cases.csv` | `case_id` and optional local metadata | Select and order independent audits |
+| `grader.txt` | the grade command without `--out` | Run from the benchmark repository root, or from the prepared batch for `python3 ./grade.py` when the script is supplied there |
 | `keys/`, `manifest.csv`, `truth.json`, `family.txt`, `prompt.txt` | answer keys and side files | copied along for her grader; the box never sees them |
 | `pointers.txt` (optional) | the parts of this folder that live somewhere else, one line each | each part is copied into the batch copy before the checks; see below |
 | `chunking.txt` (optional) | how the test is chunked: one choice each for split, read and recombine | with it the folder is run as a chunked audit, without it in one pass; see "Chunked audits" below |
@@ -671,9 +672,9 @@ those readers handed forward. A folder without the file runs in one pass, and th
 receives for it is, field for field, the plan it received before chunking existed. For people who
 write tests the pages are [How to chunk a test](test-format-documentation.md#how-to-chunk-a-test) and
 [chunking-options.md](chunking-options.md) (every option, and how to read a run). This section is for people who
-change the harness, and holds the reasons. The spec the code was written from is
-[specs/chunking-spec.md](specs/chunking-spec.md), a snapshot that is not kept up to date; where it and this section differ,
-this section is right.
+change the harness. The [original design](specs/chunking-spec.md) and
+[shared-context design](specs/2026-12-11-shared-context-and-automatic-chunking.md)
+are historical snapshots. Use this guide for the current implementation.
 
 **This build is the transparent mode. Production must not work this way.** Everything a chunked
 audit produces between the lab's data and the released answer is called its trace: the pieces,
@@ -701,18 +702,18 @@ replaced by Python steps that `chunking.py` writes:
 data -> Split -> pieces -> Readers -> reports -> (Discussion) -> Final Reader -> Egress Filter -> released answer
 ```
 
-- `Split` (Python, no model): cuts `data1` by the rule the folder chose. Code: `chunk/split.py`.
+- `Split` (Python, no model): cuts `data1` by the rule the folder chose. See `chunk/split.py` and `chunk/pieces.py`.
 - `Readers` (Python, lists `ask`, names the model): one model call per piece, four at a time.
   Code: `chunk/read.py`.
 - `Discussion` (Python, lists `ask`, names the model): only with `recombine = discussion`, the
   group chat. Code: `chunk/discuss.py`.
 - `Final Reader` (Python, lists `ask`, names the model): builds the final reader's prompt from the
-  reports (and the discussion), checks that it fits, makes the one call. Its output is the reply, which the egress
+  reports, any discussion and the case references unless disabled, checks that it fits and makes one call. Its output is the reply, which the egress
   filter then checks as it checks a one-pass reply. Code: `chunk/final.py`.
 
 Each step's code is one settings line (`SETTINGS_TEXT`, a JSON text: the mix, the numbers of the
 size rule, the wording, and the author's agreement, hints and output instructions), then the
-shared lines `chunk/common.py`, then the program. So everything is in the plan and signed with
+shared lines `chunk/common.py`, the splitter functions where needed, then the program. So everything is in the plan and signed with
 it: how the data is cut, what each reader is told, the model's window and the budget the size
 rule uses, how many readers run at once. A different mix is a different plan with a different
 hash. The steps hand each other JSON (the pieces; one entry per piece with a status and a
@@ -744,7 +745,7 @@ option what it needs from the step before it and what it gives to the step after
 words (`pieces`, `in order`, `words`, `answers`). The fit check is one comparison per join:
 everything an option needs must be among the things the step before gives. A mix that cannot run
 is refused before any paid call, naming the line. The check does not judge whether a mix is wise.
-Built: `split = consecutive`, `split = files` (a case handed over already in pieces) and
+Built: `split = consecutive`, `split = files` (each file stays separate) and
 `split = interleaved`;
 `read = findings`, `read = own task` (the author's own
 task for the readers, in `reader_task.txt`, with the setting `agreement = shown | hidden`) and
@@ -752,8 +753,10 @@ task for the readers, in `reader_task.txt`, with the setting `agreement = shown 
 `read = notes` (running notes);
 `recombine = final reader`, `recombine = discussion` (the group chat, with the
 setting `rounds`) and `recombine = rule` (the pieces' answers combined
-by fixed rules, the `combine <field>` lines); the settings `piece`, `overlap` and `boundary` (for `consecutive`) and `shared` (a file every
-reader is given, with `files`); and `retries`, which belongs to every mix. The fit check refuses two kinds of mix: `notes` after `interleaved` (notes need the
+by fixed rules, the `combine <field>` lines). All splits accept `piece`, `boundary`,
+`buffer` and `retries`. Ordered splits support `overlap`. Only `files` supports `strict`
+and a legacy `shared` filename. Both ways of using a final reader accept `final_shared`.
+The fit check refuses two kinds of mix: `notes` after `interleaved` (notes need the
 pieces in order) and `rule` after any way to read but `answer`. Everything else runs, also a
 discussion after `notes`. The reading of `chunking.txt`, the fit check and `--help` are all made from the
 table, so they cannot disagree.
@@ -763,27 +766,33 @@ wording in `chunk/`, a check in `chunking_check.py`, and its entry in [chunking-
 Nothing else changes, and no test folder changes. A new kind of thing a step can give is one more
 word in the declarations; the check itself does not change.
 
-**Sizes.** `piece` is in characters: exact, the same for every model, visible in any editor.
-Nothing on this server can count tokens, and a token of the data seen so far is anywhere from 1.6
-to 4 characters. One rule decides whether a prompt may be sent (`fits` in `common.py`, used by the
-harness before the run and by the plan's code inside the box, so there is one definition):
+**Automatic sizing.** The model table still supplies the context window. The provisional
+character recommendations live together in [chunking.py](../harness/chunking.py).
+`DEFAULT_PIECE` is 100,000. The only initial `MODEL_PIECES` exception is `gemma4-31b`
+at 150,000. These are starting points from limited trials. Update the table and the
+options guide together. A numeric `piece` replaces the recommendation. Warn locally
+for each selected model where the request exceeds it, even if the actual text is short.
 
-```
-size in bytes (UTF-8) + 200 + max_tokens  <=  the model's window in tokens
+`settings` signs the resolved cap, input form, window, budget and buffer for each
+model. `check_sizes` executes the same splitter on every prepared case and model,
+builds the reader prompts and sums their call bounds before applying repeats.
+The fixed prompt includes all visible instructions and the full reference block.
+
+```text
+available bytes = model window - max_tokens - 200 - UTF-8 bytes of fixed prompt
+body target     = floor(available bytes × (100 - buffer) / 100)
 ```
 
-A text has, as a rule, no more tokens than bytes, so the rule is never wrong in the dangerous
-direction as far as we know; it is our own rule for admitting a prompt, not a promise that a
-provider accepts the call. Its price: prose is about four bytes a token, so a prompt at the limit
-uses about a quarter of the window. Before the first paid call the intake cuts every case with
-the plan's own split code and builds every reader's prompt in full (`check_sizes`); one that does
-not pass refuses the folder. The final reader's prompt only exists during the run, so the plan's
-code checks it there; if it does not pass, the case ends with a fixed string and no call is paid
-for. Nothing is ever cut to make it fit. How much readers write can only be estimated, so "the
-reports would not fit the final reader on paper" is a warning, not a refusal. Rejected: sizes in
-tokens (a size the code cannot measure is not a setting), a check from a guessed number of
-characters per token (it proves nothing either way), and a default for `piece` (it decides the
-number of model calls, and a default would let a four-line file start a large bill).
+The splitter enforces both the character cap and the byte target, including presentation
+labels and repeated text. It budgets line headings conservatively and repacks when the
+piece count gains a digit. The default margin is 20% of remaining room. The hard check
+in `common.py` still applies to every actual call, including dynamic notes and turns.
+
+The fixed final prompt must fit before submission. The estimate for generated reports
+only warrants a warning because the reports do not yet exist. Include references in
+the estimate, the discussion’s remaining room and the actual final prompt consistently.
+A reader can exhaust the completion budget while thinking even when its prompt fits.
+Never truncate text or increase the completion budget to compensate.
 
 **The constants** (top of `chunking.py`, written into the plan): `READERS_AT_ONCE = 4`, because
 OpenRouter sets the worst-case cost of every call in flight against the account's credit and
@@ -851,57 +860,42 @@ wording for the final reader, a reader's prompt with none of the harness's text 
 hiding the agreement from readers that use the harness's wording (its tasks speak of "the audit
 described at the top" and need it).
 
-**How `consecutive` cuts** (`chunk/split.py`). It works on lines, numbered from 1 over the whole
-of the data as an editor counts them. The size of a piece is everything the reader is given as
-its piece, the overlap included, so the room for fresh text is `piece` in the first piece and
-`piece` less `overlap` afterwards; a line longer than that room is cut into parts first, without
-which a piece could not keep to its size. A piece is filled until the next line would not fit,
-and then the cut moves back to the best place in the second half of the piece: the last line that
-starts with the `boundary` text, else the last line after a blank line, else where the size put
-it. Only the second half is searched, which keeps a piece from becoming very small. Every piece
-takes at least one line of fresh text, so the split always ends. With no overlap the pieces
-joined together are exactly the data. The overlap repeats the last whole lines of the piece
-before, up to `overlap` characters. `boundary` is written in double quotes when it ends in a
-space, because spaces around a value are dropped.
+**Case inputs.** After resolving pointers, `bench_intake.py` checks each selected case
+independently. The plan carries the input form explicitly. A flat export is literal text,
+even if it parses as JSON. A directory becomes one ordered JSON list of names and texts
+in `audit/data.json`. The plan’s settings contain no case references or evidence paths
+beyond the explicitly configured legacy filename. Use the same form for `fill_plan`,
+the uploaded file and the recorded artifact. A one-pass folder still uses a flat export.
 
-**Interleaved pieces** (`split = interleaved`). Every k-th part of the data goes to the same
-piece. A part starts at a `boundary` line, or without `boundary` after every blank line, or, in
-data without a blank line, at every line. k is the size of the data over `piece`, rounded up, and
-is raised by one for as long as dealing the parts round and round makes some piece too large,
-which ends because every part fits a piece alone. Above each part stands a marker line,
-`[source lines 120-135]`, counted towards the size with 40 characters allowed for each; the
-reader is told that such lines are not records. It gives `pieces` and not `in order`, which is
-what the fit check refuses `notes` for.
+**Splitting.** [pieces.py](../harness/chunk/pieces.py) supplies the same functions to the
+local rehearsal and signed steps. A reference is a file under the case root’s `shared/`
+or the single file named by the legacy setting. The optional entry zero is a single
+labeled block. It is never a reader. `reader_start` includes it in each reading and
+discussion turn. `final_prompt` includes it by default. `final_shared = no` removes
+direct access for the final reader, including for legacy inputs. A report can still
+contain a quotation. A rule has no final prompt.
 
-**A case handed over as files** (`split = files`; Nick, 2026-12-01). The author cuts the data and
-the harness does not: a case is a folder `bundles/<case>/`, each file in it is one piece, in the
-order of the file names, and every case of the test is given this way (a single `.md` under
-`split = files` is a mistake, and so is a folder under any other mix or with no `chunking.txt`;
-`chunking_of` in `bench_intake.py` checks the form, `case_files` in `chunking.py` the files). The
-box takes one text from each party, so the intake joins the files into one upload, a JSON list of
-names and texts, written to the run folder as `audit/data.json` and given to `run_audit.sh` as the
-lab's data; the run record names the case's folder as what was audited, and the plan's
-description of the lab's data says what the upload is. `split.py` reads the list back exactly.
-With `shared = <file name>` one file of each case is not a piece: every reader of the case is
-given it beside its own piece, under a heading that says every reader has it (for material every
-reader needs, such as a policy or a list of people). It travels in the same upload; `split.py`
-hands it on as an entry with the number 0, and `pieces_and_shared` in `common.py` takes it apart
-again. Every case must hold the file, and the size rule counts it in every reader's prompt. A
-shared file for a test whose cases are single files is not built; reopen when such a test needs it.
-Rejected: a marker line between pieces inside the one data file (awkward for the author, and a
-marker can turn up in the data), and cutting a file that is too large (the author asked for
-exactly these pieces; changing them quietly would test something the author did not write, so
-the folder is refused, naming the case, the file and the model).
+- `consecutive` packs files in relative path order. It favors the requested boundary,
+  paragraph breaks and lines. Fit long lines by UTF-8 prefix on character boundaries.
+  A continued file repeats its heading. Overlap has to leave room for fresh material.
+- `files` calls the same routine on one file at a time, so the character cap, byte
+  target, boundary and overlap all apply within a file. Warn locally once per affected
+  case, file and model. `strict = yes` makes a required cut a local error before any
+  paid call and enforces the same constraint in the signed split. Within the box an
+  error uses the existing fixed failure path.
+- `interleaved` builds parts within files and deals them in turn. Increase the number
+  of readers until all groups fit, including their labels. Preserve file-relative
+  line numbers. Keep disjoint spans separate when verifying quotations.
 
-**Passages and summary** (`read = passages`, `read = summary`, both with `keep`, the share of its
-piece that a reader is asked to hand forward, default 0.1). The share is a request in the wording
-and is not enforced. For `passages` the `Readers` step looks each copied passage up in the piece
-(`mark_passages` in `common.py`: passages are what stands between lines of three dashes, and
-differences in white space are not counted) and writes under it `[found word for word in the
-piece]` or `[NOT found word for word in the piece]`. Nothing is removed: the final reader sees
-quotations chosen by a model, each marked. Deliberately not there: passages copied by code from
-line ranges that the reader names, which would enforce the share and make a wrong quotation
-impossible; reopen that when the traces show many passages marked as not found.
+**Passages and summary.** `keep` requests a share of the ordinary piece. For quotations,
+the Readers step hands on the raw report. `marked_reports` replays deterministic source
+spans from `data1` once per consuming step. `mark_passages` compares each passage with
+each continuous span and each reference separately, ignoring whitespace differences.
+Generated labels never count as evidence. Include matches in prompts for discussion
+and the final reader. The transparent trace reproduces those exact annotations
+locally from the prepared input and existing reports. No new verification result
+leaves the box. With step outputs withheld, skip trace reconstruction. Keep that
+facility subject to the same production restrictions as all other transparent traces.
 
 **Running notes** (`read = notes`). The readers run one after another, in the order of the pieces
 (`chunk/read.py`): each prompt holds the notes as the reader before left them, and the reply is
@@ -1037,7 +1031,7 @@ purpose, and should come back only for the reason given.
   cases with many pieces and a round costs too much.
 - *Counting a thing once when it turns up in several pieces.* `sum` adds what each piece counted.
   Reopen when a test turns on such a total; it needs the readers to hand forward identifiers.
-- *Code files in a test folder.* Reopen when an option needs something exact from the author.
+- *Author-supplied code inside the signed audit.* Reopen when an option needs something exact from the author.
 - *"Look again"* at the source after the reports. The discussion already lets a reader look at
   its own piece again.
 - *A model that does the splitting.* Reopen when plain splitting with `boundary` is shown to cut
@@ -1048,8 +1042,7 @@ purpose, and should come back only for the reason given.
   final reader.
 - *The author's own wording for the final reader and for a turn in the chat.* Reopen when a
   teammate wants to test those wordings too.
-- *A shared file when a case is one file,* and *hiding the agreement from readers that use the
-  harness's wording.* Reopen when a test needs either.
+- *Hiding the agreement from readers that use the harness’s wording.* Reopen when a test needs it.
 - *Passages copied by code from line ranges the reader names.* Reopen when the traces show many
   passages marked as not found, or far over the share.
 - *A chat that always runs every round,* and *a fixed envelope that hides the size of the data.*

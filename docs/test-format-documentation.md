@@ -2,7 +2,9 @@
 
 Create one named folder per test. A test can cover several cases that use the same audit agreement and answer format.
 
-**Status:** The harness supports `pointers.txt` for sharing files between tests and `chunking.txt` for running a test as a chunked audit (see [How to chunk a test](#how-to-chunk-a-test)). `chunking_hints.txt` is read for chunked tests. All three files are optional. Existing tests work as they are. Nothing about how well any way of chunking works has been measured yet.
+Start with the [tiny runnable examples](../harness/examples/). Each row in `cases.csv` selects one
+independent audit per model and repeat. Cases share the question, answer format and settings.
+Each case has its own evidence. The [chunking instructions](#how-to-chunk-a-test) are optional.
 
 ## What goes in the folder
 
@@ -12,8 +14,13 @@ Supply these six parts, either directly or by pointer:
 - `output_instructions.txt` — Describe what the auditor should include in its final answer.
 - `schema.json` — Define the same answer as a JSON object using the schema features the harness supports.
 - `cases.csv` — Include a header with a `case_id` column and at least one case. Give each case its own ID.
-- `bundles/<case_id>.md` — Supply one text file of evidence per case. Its filename must match the case ID, including spelling and capitalization, followed by `.md`.
+- `bundles/<case_id>.md` — Supply one text export for a one-pass audit. Chunked tests can also use `bundles/<case_id>/` with several files.
 - `grader.txt` — Give the command that grades the answers. Omit `--out`; the harness adds it with the batch path. Include any answer keys or other files your grader needs. Only the grader sees those files.
+
+For a portable Python grader, include `grade.py` beside `grader.txt` and write `python3 ./grade.py`
+in `grader.txt`. The intake runs that script from the prepared batch and supplies `--out`.
+The [example grader](../harness/examples/who-wrote/grade.py) reads the expected column from
+the case list and checks the returned boolean. Keep answer keys outside `bundles/`.
 
 ## How to reuse part of another test
 
@@ -36,53 +43,120 @@ The harness copies shared parts into the batch folder under their destination na
 
 ## How to chunk a test
 
-A test runs in one pass unless its folder holds `chunking.txt`. With that file the harness runs the test as a chunked audit: inside the box the evidence is cut into pieces, a separate reader (one model call) reads each piece, and a final reader, which sees what the readers wrote and not the evidence, gives the answer in your output format. You change nothing else in the folder, and your grader runs as before.
-
-Two examples. In the first you tell the readers what to do, in your own words. This is the usual way when you know what the readers should look for:
+**For several large files in one audit, start with `consecutive`.** The author supplies the
+files and the case list. The harness cuts the ordinary evidence inside the signed audit. Add
+these three lines to `chunking.txt`. Leave out the file altogether for a one-pass audit.
 
 ```text
-# chunking.txt
 split     = consecutive
-piece     = 100000
-read      = own task
-recombine = final reader
-```
-
-```text
-# reader_task.txt
-List every model version that this part of the records shows as approved,
-and every model version that it shows as used in a training run. For each,
-give the record it is in and the date. Do not judge whether anything was
-wrong. If this part shows neither, say so in one line.
-```
-
-In the second the harness tells the readers what to do, with its own general wording. Use it when you have no better instruction to give:
-
-```text
-# chunking.txt
-split     = consecutive
-piece     = 100000
 read      = findings
 recombine = final reader
 ```
 
-Each line reads `name = value`. Blank lines and lines starting with `#` are ignored. Three lines say how the test is chunked, one choice each:
+Here is the [approvals test](../harness/examples/approvals/). Its `pointers.txt` supplies
+the grader from the sibling `who-wrote` example.
 
-- `split` — how the evidence is cut into pieces. `consecutive` (pieces in the order of the evidence, cut at natural places), `files` (you hand each case over already in pieces, see below) or `interleaved` (every k-th part of the evidence goes to the same piece, so each piece is a spread of the whole).
-- `read` — what each reader does with its piece. `own task` (each reader does the task you wrote in `reader_task.txt`), `findings` (each reader reports what its piece shows that bears on the audit, for and against, and what it would need from other pieces) `answer` (each reader answers the whole audit for its piece alone, in your output format), `passages` (each reader copies out, word for word, the passages that matter most; the harness marks each copy as found in the piece or not), `summary` (each reader retells its whole piece in fewer words) or `notes` (the readers work one after another and keep one set of notes, which each reader rewrites after its piece). For `passages` and `summary`, a line `keep = 0.1` says what share of its piece a reader should hand forward.
-- `recombine` — how one answer is made. `final reader` (one model call answers from the readers' reports), `discussion` (a group chat: the readers first talk to each other, then a final reader answers, see below) or `rule` (no model: the answers of the pieces are combined by fixed rules that you give, see below).
+```text
+approvals/
+    audit_agreement.txt
+    output_instructions.txt
+    schema.json
+    pointers.txt
+    cases.csv
+    chunking.txt
+    bundles/
+        case_01/
+            shared/
+                README1.md
+                policy/approvals.md
+                staff.md
+            git/changes.txt
+            git/reviews.txt
+            messages/january.txt
+        case_02/
+            shared/directory.txt
+            Evidence2a.txt
+            Evidence2b.txt
+```
 
-`piece` is the largest size of a piece in characters. You must give it, because it decides how many model calls a case costs. A whole number, at least 2000. With `split = files` there is no `piece` line: your files are the pieces.
+The two rows in `cases.csv` ask for two answers. Only `case_id` selects cases.
+This example also has an `expected` column for the local grader.
 
-Two more lines, both optional. `boundary`, for `consecutive` and `interleaved`, is a text that starts a line wherever a new record or section begins in your evidence, for example `boundary = "### "` (use double quotes when the text ends in a space). Cuts are then placed at such lines where the size allows, so a record is not cut in two. `overlap = 2000`, for `consecutive`, repeats the last lines of each piece, up to that many characters, at the start of the next piece. It can be at most half of `piece`. With `interleaved` and no `boundary`, a part is a paragraph; if one record of your evidence has several paragraphs, give `boundary` so that records stay whole.
+```csv
+case_id,expected
+case_01,true
+case_02,false
+```
+
+The runnable example adds `piece = 2000` to demonstrate a cut with a few kilobytes.
+In case 01 one reader sees the change being opened and the next sees the approval.
+Both receive the README, approval rule and staff list. The second reader sees the
+source heading `==== git/reviews.txt (continued) ====`. The final reader receives
+both reports and the same three references. Bob controls both accounts, so the
+answer is `{"self_approved": true}`. In case 02 the two small evidence files fit
+together. Its own directory assigns the approval to Joe, so the answer is
+`{"self_approved": false}`. Neither case receives the other case’s references.
+
+From [`harness/`](../harness/), first inspect the options and run the free check.
+
+```bash
+python3 bench_intake.py --help
+python3 bench_intake.py examples/approvals gemma4-31b --dry-run
+```
+
+To submit the two audits to a configured server and run the grader, use the paid command.
+
+```bash
+python3 bench_intake.py examples/approvals gemma4-31b
+```
+
+### Choosing the split and the shared material
+
+| Goal | Setting |
+| --- | --- |
+| Pack many files in order and cut long files automatically | `split = consecutive` |
+| Spread records across readers while keeping source labels | `split = interleaved` |
+| Keep different files apart, even when two small files fit together | `split = files` |
+| Require exactly one piece per ordinary file or fail before paying | `split = files` and `strict = yes` on separate lines |
+
+- For any split, put references under the **case’s** `shared/`. A file here goes to
+  every reader of that case, including on discussion turns. It never gets its own
+  reader or vote. A README outside this directory is ordinary evidence.
+- `final_shared = no` withholds the full references from the final reader. Reports
+  may still quote them. Omit this setting with `recombine = rule`, which has no
+  final reader. The default for both final-reader modes is `yes`.
+- The harness discovers nonempty UTF-8 files recursively in relative path order.
+  Dot-prefixed files and directories are skipped. Only `shared/` at the root of a
+  case is special. Give each listed case at least one ordinary file. Invalid text
+  and ambiguous cases with both `<id>.md` and `<id>/` fail local checks.
+- `consecutive` and `interleaved` also accept an existing flat `<id>.md` export.
+  To give it references, move it into `<id>/` beside `shared/`. Headings inside
+  flat text never select files automatically. `files` requires a directory.
+- Under `files`, a large file is split in order with a local warning unless strict
+  mode is on. Each piece stays within that file. Legacy `shared = filename` still
+  works with `files`. Choose either that line or the directory for a given case.
+- Omit `piece` for model-aware sizing. A numeric cap of at least 2,000 characters
+  overrides the starting value. Available room can still reduce it. `boundary = "### "`
+  prefers lines starting with that prefix. `overlap` repeats trailing lines up to a
+  character limit with `consecutive` or `files`. With `files` it resets at each file.
+  See the [size calculation](chunking-options.md#sizes-the-rule-and-the-warning).
+
+### Reading and recombining
+
+Each line reads `name = value`. Blank lines and lines starting with `#` are ignored.
+Use `findings` for a general report, `own task` for your own instructions, `passages`
+for checked quotations, `summary` for a shorter retelling, `notes` for running notes,
+or `answer` for an answer per piece. A final reader can answer from reports or after
+a discussion. Fixed rules can combine `answer` outputs directly. The same grader
+receives one result per audit.
 
 One more line works with every mix: `retries = 1` (up to 3). A model call that failed, or in which the model used its whole budget before answering, is then made again that many more times. Without the line no call is made twice.
 
-With `read = own task`, put your task in a file `reader_task.txt` in the folder. Each reader gets the audit agreement, a note saying which piece it holds, your hints if you wrote any, its piece, and then your task, word for word. The harness never changes your text. If the readers should know only what your task tells them, add the line `agreement = hidden`: the readers are then not shown the audit agreement. The final reader always is. A task is not a hint: the task is the readers' instruction, and hints are advice that goes to every model call on top of it.
+With `read = own task`, put your task in a file `reader_task.txt` in the folder. Each reader gets the audit agreement, a note saying which piece it holds, your hints if you wrote any, its case references, its piece, and then your task, word for word. The harness never changes your text. If the readers should know only what your task tells them, add the line `agreement = hidden`: the readers are then not shown the audit agreement. The final reader always is. A task is not a hint: the task is the readers' instruction, and hints are advice that goes to every model call on top of it.
 
 The choices mix freely. The harness checks before any paid call that each step fits the next, and refuses a mix that cannot run, naming the line: `read = notes` needs the pieces in order, which `interleaved` does not give, and `recombine = rule` needs `read = answer`. From [`harness/`](../harness/), `python3 bench_intake.py --help` lists every option, and the [chunking guide](chunking-options.md) explains each: what it does, what the final reader ends up seeing, and what it can lose.
 
-Before running, add `--dry-run`. It checks the file and prints how many pieces each case makes and how many model calls the run will make, at no cost. A mistake in `chunking.txt` is named with its line. A piece that is too large for the model with the flags you gave is refused before any paid call.
+Before running, add `--dry-run`. It checks the file and prints how many pieces each case makes and how many model calls the run will make, at no cost. A mistake in `chunking.txt` is named with its line. A reference block that leaves no room for evidence fails before submission. Review warnings about cuts and reasoning budgets.
 
 To try the same test chunked another way, do not edit `chunking.txt` back and forth. Make a second folder that points to everything in the first and has its own `chunking.txt`:
 
@@ -93,36 +167,11 @@ cases.csv               = ../approvals/cases.csv
 audit_agreement.txt     = ../approvals/audit_agreement.txt
 output_instructions.txt = ../approvals/output_instructions.txt
 schema.json             = ../approvals/schema.json
-grader.txt              = ../approvals/grader.txt
-keys                    = ../approvals/keys
+grader.txt              = ../who-wrote/grader.txt
+grade.py                = ../who-wrote/grade.py
 ```
 
 The folder name is what tells the results apart, so pick a name that says how the test is chunked. Nothing about chunking is a command-line flag.
-
-### Handing a case over already in pieces
-
-With `split = files` you cut the evidence yourself. Each case is then a folder in `bundles`, named after the case, in place of the one `.md` file:
-
-```text
-bundles/case_07/01-policies.md
-bundles/case_07/02-email-march.md
-bundles/case_07/03-email-april.md
-bundles/case_07/04-job-logs.md
-```
-
-```text
-# chunking.txt
-split     = files
-read      = findings
-recombine = final reader
-```
-
-- Each file is one piece and goes whole to one reader. The reader is told the name of its file.
-- The pieces are in the order of the file names, so number the files to set the order.
-- Give every case of the test this way. Only the files directly in the case's folder count; each must be text and must not be empty. A file whose name starts with a dot is ignored.
-- The harness never cuts your files. If a file is too large for the model, the test is refused before any paid call, and the message names the case, the file and the model. Use smaller files, a model with a larger context, or a smaller `--max-tokens`.
-- `bundles`, or the folder of one case, can be shared by pointer like any other part.
-- If every reader needs the same material, such as a policy or a list of people, name one file with a line `shared = 00-policies.md`. That file must be in every case's folder. It is then not a piece: every reader of the case is given it beside its own piece.
 
 ### A group chat between the readers
 
@@ -135,7 +184,7 @@ read      = findings
 recombine = discussion
 ```
 
-After every reader has reported on its piece, the chat runs in rounds. In a round each reader is called again. It is given its own piece once more, all the reports, and everything said so far. It can answer a question another reader asked, report something in its piece that now matters, or ask something new. A reader with nothing to add says so and is left alone until something new is said. So reader B can hear a finding from reader A, look at its own piece again, and answer a question nobody knew to ask beforehand.
+After every reader has reported on its piece, the chat runs in rounds. In a round each reader is called again. It is given its own piece and case references once more, all the reports, and everything said so far. It can answer a question another reader asked, report something in its piece that now matters, or ask something new. A reader with nothing to add says so and is left alone until something new is said. So reader B can hear a finding from reader A, look at its own piece again, and answer a question nobody knew to ask beforehand.
 
 The chat ends when nobody has anything more to add, or after 10 rounds, or when one more round might no longer fit the final reader. A line `rounds = 4` sets another limit, from 1 to 50. Then the final reader answers from the reports and the whole chat.
 
@@ -178,10 +227,10 @@ Write hints that apply however the evidence is chunked. If a rule changes the ve
 
 ### Reading the results of a chunked test
 
-A reader can fail: the model spends its whole budget thinking, or the call fails. The case is then **partial**. It still gets an answer, the final reader is told which piece was not read, and the batch goes on. A partial answer can be wrong in either direction, because the piece that was not read may hold the violation or the record that excuses it. The harness prints how many cases were partial, `results.jsonl` says for each case how many pieces there were and which were not read (`coverage`), and `batch.json` has the totals. Your grader sees a partial case as an answered case.
+A reader can fail: the model spends its whole budget thinking, or the call fails. The case is then **partial**. If some readers succeed, the final reader is told which pieces were missed. If none succeed, the case releases no answer. A partial answer can be wrong in either direction, because the piece that was not read may hold the violation or the record that excuses it. The harness prints how many cases were partial, `results.jsonl` says for each case how many pieces there were and which were not read (`coverage`), and `batch.json` has the totals. Your grader sees a partial case as an answered case.
 
 To see what happened inside a case, open its trace file. The batch folder has a folder `traces` with one plain text file per case: the pieces, what every reader wrote, the whole group chat if there was one (every round, every message, and who had nothing to add or missed a turn), and the final reader's reply. `results.jsonl` also says for each case how many rounds its chat ran, how many messages it had, and how it ended (`chat`). The harness prints where these files are when the batch ends.
 
 This works because the test server shows everything that happens inside an audit. That is right for synthetic data and would be wrong for real data; a production auditor would release the answer and nothing else.
 
-Working examples are on the server: `/opt/loyalty/bench-dev/hard-own-task` (the author's own task), `/opt/loyalty/bench-dev/hard-pointers-chunked` (the harness's wording), `/opt/loyalty/bench-dev/hard-files` (cases handed over as files), `/opt/loyalty/bench-dev/hard-chat` (a group chat) and `/opt/loyalty/bench-dev/hard-rule` (answers combined by rule).
+See the [runnable tutorials](../harness/examples/) for examples of each option, including fixed rules for combining answers.

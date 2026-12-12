@@ -20,6 +20,7 @@ after a change to the box, the template or the plan steps.
 """
 import contextlib, io, json, re, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 import yaml
 
@@ -102,14 +103,15 @@ def says(chunking_txt, model="small-40k", **kw):
     return bi.preflight(folder("says", chunking_txt, **kw), model, max_tokens=BUDGET)
 
 
-def plan_for(f, model="small-40k"):
+def plan_for(f, model="small-40k", case="case_a"):
     """The plan the intake fills for a folder, as text."""
     err, method, texts, numbers = bi.chunking_of(f, model, BUDGET)
     assert err is None, err
     return bi.fill_plan((HERE / "plan_bench.yaml").read_text(encoding="utf-8"), "check", model,
                         (f / "audit_agreement.txt").read_text(encoding="utf-8"),
                         (f / "output_instructions.txt").read_text(encoding="utf-8"),
-                        (f / "schema.json").read_text(encoding="utf-8"), max_tokens=BUDGET, method=method, texts=texts)
+                        (f / "schema.json").read_text(encoding="utf-8"), max_tokens=BUDGET, method=method, texts=texts,
+                        directory=(f / "bundles" / case).is_dir())
 
 
 class Model:
@@ -142,7 +144,7 @@ class Model:
         return [p for k, m, p in self.calls if k == kind and (n is None or m == n)]
 
 
-def box(plan_text, data, model, only_output=False):
+def box(plan_text, data, model, only_output=False, one_pass=ANSWER):
     """Run a filled plan the way the box does: every step of a stage, the same rule for a failed stage,
     a later stage refused after a failed one. Returns what GET /plan/{id}/results returns. With
     only_output the reply holds the output stage alone, as a production box would give it."""
@@ -157,7 +159,7 @@ def box(plan_text, data, model, only_output=False):
             if step["stage"] != stage:
                 continue
             if step["type"] == "run_llm":
-                out = "VALID"                                  # the scope check; not what is tested here
+                out = "VALID" if stage == "input" else one_pass
             else:
                 names = {"data1": data, "data2": "the request", "__builtins__": __builtins__, **outputs}
                 if "ask" in (step.get("inputs") or []):
@@ -184,7 +186,7 @@ def step_output(reply, title, plan_text):
     return next(r["result"] for r in reply["results"] if r["step"] == number)
 
 
-def intake_reads(reply, method, name):
+def intake_reads(reply, method, name, settings=None, data=None):
     """What the intake's own functions make of a box reply: (the results line, the words printed, the trace file or None)."""
     run = TMP / "runs" / name
     (run / "audit").mkdir(parents=True, exist_ok=True)
@@ -195,7 +197,10 @@ def intake_reads(reply, method, name):
     trace = TMP / "traces" / f"{name}.txt"
     if trace.exists():
         trace.unlink()
-    words = chunking.record(run, trace, method, line)
+    if data is not None:
+        upload = run / "audit" / "data.json"
+        upload.write_text(data, encoding="utf-8")
+    words = chunking.record(run, trace, method, line, settings, upload if data is not None else None)
     return line, words, (trace.read_text(encoding="utf-8") if trace.exists() else None)
 
 
@@ -375,13 +380,13 @@ def twice(plan_text, data, behave, method):
 check("a folder without chunking.txt has no mix and passes the checks as before",
       chunking.read_method(folder("plain", None)) is None and bi.preflight(folder("plain", None), "small-40k", max_tokens=BUDGET) is None)
 check("a good file gives the mix with every default filled in",
-      chunking.read_method(folder("good", "# a comment\n\n" + MIX)) == {"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000, "overlap": 0, "boundary": "", "retries": 0})
+      chunking.read_method(folder("good", "# a comment\n\n" + MIX)) == {"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000, "overlap": 0, "boundary": "", "retries": 0, "buffer": 20, "final_shared": "yes"})
 check("a line that is not name = value is named with its line", says("# c\nsplit = consecutive\npiece 2000\n") == "chunking.txt line 3: expected 'name = value'")
 check("a name that is not a line of the file", (says(MIX + "speed = 9\n") or "").startswith("chunking.txt line 5: speed is not a line of chunking.txt"))
 check("the same name twice", says(MIX + "piece = 3000\n") == "chunking.txt line 5: piece is given twice (first on line 2)")
 check("a required line is missing", says("split = consecutive\npiece = 2000\nrecombine = final reader\n") == "chunking.txt: no line for read")
-check("piece is required and has no default", says("split = consecutive\nread = findings\nrecombine = final reader\n")
-      == "chunking.txt: no line for piece (split = consecutive needs it)")
+check("piece may be omitted or explicitly auto", says("split = consecutive\nread = findings\nrecombine = final reader\n") is None
+      and says(MIX.replace("2000", "auto")) is None)
 check("a word that is not an option, with the options", (says(MIX.replace("consecutive", "random")) or "").startswith(
       "chunking.txt line 1: split = random is not an option; the options are consecutive"))
 check("a value of the wrong kind", says(MIX.replace("2000", "big")) == "chunking.txt line 2: piece = big must be a whole number, at least 2000")
@@ -398,8 +403,11 @@ check("the dry run of a chunked folder prints the mix, the pieces and the model 
 # ======================================================================================
 # The split (spec 6.2)
 # ======================================================================================
-def pieces_of(data, piece, overlap=0, boundary=None):
-    return chunking.split_data({"split": "consecutive", "piece": piece, "overlap": overlap, "boundary": boundary}, data)
+TEXTS = {"agreement": AGREEMENT, "output_instructions": INSTRUCTIONS, "hints": "", "task": "", "schema": json.dumps(SCHEMA)}
+def pieces_of(data, piece, overlap=0, boundary=None, split="consecutive"):
+    method = {"split": split, "read": "findings", "recombine": "final reader",
+              "piece": piece, "overlap": overlap, "boundary": boundary}
+    return chunking.split_data(chunking.settings(method, 40000, BUDGET, TEXTS), data)
 
 def lines_right(data, pieces):
     """Each piece's text is exactly the source lines its `where` names (for a split without long lines)."""
@@ -482,7 +490,7 @@ check("data of exactly piece characters is one piece, whatever the overlap; one 
 
 # --- interleaved
 def interleaved_of(data, piece, boundary=None):
-    return chunking.split_data({"split": "interleaved", "piece": piece, "overlap": 0, "boundary": boundary}, data)
+    return pieces_of(data, piece, boundary=boundary, split="interleaved")
 
 def parts_in(pieces):
     """The parts of interleaved pieces as (first line, last line, text), with the piece each is in."""
@@ -538,18 +546,22 @@ check("interleaved always ends, also on awkward data", all(interleaved_of(d, 200
 # ======================================================================================
 # The size rule (spec 7)
 # ======================================================================================
-TEXTS = {"agreement": AGREEMENT, "output_instructions": INSTRUCTIONS, "hints": "", "task": "", "schema": json.dumps(SCHEMA)}
 S = chunking.settings({"split": "consecutive", "read": "findings", "recombine": "final reader", "piece": 2000}, 20000, BUDGET, TEXTS)
 check("the size rule counts bytes: a thousand characters of three bytes each count as three thousand",
       chunking.common["fits"]({**S, "window": 3000 + chunking.FRAME_TOKENS + BUDGET}, "\u8a18" * 1000)
       and not chunking.common["fits"]({**S, "window": 3000 + chunking.FRAME_TOKENS + BUDGET - 1}, "\u8a18" * 1000))
 big = "split = consecutive\npiece = 19000\nread = findings\nrecombine = final reader\n"
-refused = says(big, model="tiny-20k", cases={"case_a": paragraphs(10), "case_b": paragraphs(100)}) or ""
-check("a reader's prompt that does not fit refuses the folder, naming the case, the piece and the model",
-      refused.startswith("case_b: the prompt of the reader of piece 1 of 3 (source lines 1 to ") and "does not fit tiny-20k" in refused)
-check("...the same folder passes on a model with a larger window", says(big, model="small-40k", cases={"case_b": paragraphs(100)}) is None)
+large = folder("large", big, cases={"case_a": paragraphs(80)})
+def sizes(model):
+    err, _, _, numbers = bi.chunking_of(large, model, BUDGET)
+    assert err is None, err
+    return numbers
+small, tiny = sizes("small-40k"), sizes("tiny-20k")
+check("a numeric cap shrinks on the smaller model", tiny["pieces_max"] > small["pieces_max"])
 bi.SWEEP_MODELS[:] = ["small-40k", "tiny-20k"]
-check("with sweep, the model that cannot take the prompt is named", "does not fit tiny-20k" in (says(big, model=bi.SWEEP, cases={"case_b": paragraphs(100)}) or ""))
+sweep = sizes(bi.SWEEP)
+check("a sweep sums the per-model calls", sweep["calls"] == small["calls"] + tiny["calls"]
+      and (sweep["pieces_min"], sweep["pieces_max"]) == (small["pieces_min"], tiny["pieces_max"]))
 bi.SWEEP_MODELS[:] = [m for m in bi.MODELS if bi.MODELS[m]["tinfoil"] and m not in ("tiny-20k", "small-40k")]
 many = folder("many", MIX, cases={"case_a": paragraphs(20), "case_b": paragraphs(40)})
 err, method, texts, numbers = bi.chunking_of(many, "small-40k", BUDGET)
@@ -735,29 +747,28 @@ files_plan = plan_for(f)
 model = Model()
 reply = box(files_plan, upload, model)
 pieces = json.loads(step_output(reply, "Split", files_plan))
-check("...the pieces are the files in that order, each equal to its file character for character, also one that holds marker-like lines, JSON or [[PIECE]]",
-      [(p["n"], p["where"], p["text"]) for p in pieces] == [(i, "file " + n, CASE[n]) for i, n in enumerate(names, 1)])
+check("...the pieces carry a generated heading followed by exactly the original evidence",
+      [(p["n"], p["where"], p["text"]) for p in pieces] == [(i, "file " + n, f"==== {n} ====\n" + CASE[n]) for i, n in enumerate(names, 1)])
 check("...each reader is told the name of its file and holds the whole file, and the answer is released",
-      all(f"piece {i} of\n4 (file {n})" in model.prompts("reader", i)[0] and f"YOUR PIECE OF THE RECORDS\n\n{CASE[n]}\n\nEND OF YOUR PIECE" in model.prompts("reader", i)[0]
+      all(f"piece {i} of\n4 (file {n})" in model.prompts("reader", i)[0] and f"YOUR PIECE OF THE RECORDS\n\n==== {n} ====\n{CASE[n]}\n\nEND OF YOUR PIECE" in model.prompts("reader", i)[0]
           for i, n in enumerate(names, 1)) and reply["status"] == "completed" and "=== REPORT 2 of 4 (file 02-emails.md) ===" in model.prompts("final")[0])
 check("...a case whose folder holds one file gives one piece, and the numbers count files",
       (numbers["pieces_min"], numbers["pieces_max"]) == (1, 4) and len(chunking.split_data(chunking.settings(method, 40000, BUDGET, texts), bi.case_data(f, "case_b", method)[1])) == 1)
 check("...the plan says that the upload is a JSON list of the case's files", "JSON list" in yaml.safe_load(files_plan)["data1_format"]["description"])
-check("a case that is one file under split = files is a mistake", (says(FILES) or "").startswith(
-      "case_a: split = files needs every case as a folder of files, bundles/case_a/ with one file per piece"))
-check("a case that is a folder under any other mix is a mistake", says(MIX, cases={"case_a": CASE})
-      == "case_a: this case is a folder of files, bundles/case_a/, which only split = files reads; chunking.txt says split = consecutive")
-check("...and so it is with no chunking.txt", says(None, cases={"case_a": CASE})
-      == "case_a: this case is a folder of files, bundles/case_a/, which only split = files reads; the folder has no chunking.txt")
+check("split = files requires a directory", "split = files needs a case folder" in (says(FILES) or ""))
+check("consecutive also accepts directories", says(MIX, cases={"case_a": CASE}) is None)
+check("one pass still requires a flat export", "one-pass test needs" in (says(None, cases={"case_a": CASE}) or ""))
 check("an empty file is a mistake", (says(FILES, cases={"case_a": {**CASE, "04-empty.md": ""}}) or "").startswith("case_a: bundles/case_a/04-empty.md is empty"))
 check("a file that is not text is a mistake", (says(FILES, cases={"case_a": {**CASE, "05.bin": b"\xff\xfe\x00\x01"}}) or "").startswith("case_a: bundles/case_a/05.bin is not text"))
-check("a folder inside the case's folder is a mistake", (says(FILES, cases={"case_a": {**CASE, "more/06.md": "x"}}) or "").startswith("case_a: bundles/case_a/more is a folder"))
-check("a line for piece is a mistake with split = files", says(FILES + "piece = 5000\n", cases={"case_a": CASE})
-      == "chunking.txt line 4: piece belongs to split = consecutive and split = interleaved, not to split = files")
-too_big = says(FILES, model="tiny-20k", cases={"case_a": CASE, "case_b": {"01-small.md": "small\n", "02-huge.md": "a line of a huge file\n" * 1000}}) or ""
-check("a file too large for the model refuses the folder, naming the case, the file and the model; nothing is cut",
-      too_big.startswith("case_b: the prompt of the reader of piece 2 of 2 (file 02-huge.md) is ") and "does not fit tiny-20k" in too_big
-      and "A file is never cut" in too_big)
+check("nested directories and numeric piece work with files",
+      says(FILES + "piece = 5000\n", cases={"case_a": {**CASE, "more/06.md": "x"}}) is None)
+oversize = {"case_a": CASE, "case_b": {"01-small.md": "small\n", "02-huge.md": "a line of a huge file\n" * 1000}}
+err, _, _, numbers = bi.chunking_of(folder("subdivide", FILES, cases=oversize), "tiny-20k", BUDGET)
+check("an oversized ordinary file warns and is split on its own", err is None
+      and "case_b, file 02-huge.md on tiny-20k needs " in numbers["warning"])
+too_big = says(FILES + "strict = yes\n", model="tiny-20k", cases=oversize) or ""
+check("strict refuses the same folder before submission", "case_b on tiny-20k" in too_big and "02-huge.md" in too_big
+      and "strict = yes" in too_big)
 
 # ======================================================================================
 # Answers combined by rule (spec 5.8)
@@ -780,7 +791,7 @@ check("...its plan has a Combine step and no Final Reader, the filter reads the 
       [st["title"] for st in steps] == ["Request Scope Check", "Split", "Readers", "Combine", "Egress Filter"] and "inputs" not in steps[3]
       and "str(step_3_output)" in steps[4]["code"] and len(model.prompts("reader")) == 5 and model.prompts("final") == [] and chunking.guard(rule_plan) is None)
 check("...each reader is shown the output instructions and asked to answer for its piece alone",
-      all(p.endswith("were all of the records. A final reader will be given the answers of all the\nreaders.\n\n" + INSTRUCTIONS) for p in model.prompts("reader")))
+      all("for the events in your piece" in p and p.endswith(INSTRUCTIONS.rstrip() + "\n") for p in model.prompts("reader")))
 reports = {r["n"]: r for r in json.loads(step_output(reply, "Readers", rule_plan))["reports"]}
 check("...a reply that is not an answer in the agreed format gets the status unusable, and its piece counts as not read",
       reports[2]["status"] == reports[4]["status"] == "unusable" and reports[2]["report"] is None and reports[2]["reply"].startswith("I could not"))
@@ -844,12 +855,12 @@ f = folder("answer-final", ANSWER_FINAL)
 model = Model(lambda kind, n, prompt: ANSWER if kind == "final" else piece_answer(n))
 reply = box(plan_for(f), (f / "bundles" / "case_a.md").read_text(), model)
 check("read = answer with a final reader runs too: the final reader is given one answer per piece and told what they are",
-      reply["status"] == "completed" and "Each reader answered the audit for its piece alone." in model.prompts("final")[0]
+      reply["status"] == "completed" and "Each reader answered for the events in its piece" in model.prompts("final")[0]
       and piece_answer(4) in model.prompts("final")[0])
-long_instructions = INSTRUCTIONS + "More instructions. " * 900
-check("output instructions long enough to push an answer reader over the limit are caught, though the piece alone would pass",
-      "does not fit tiny-20k" in (says(ANSWER_FINAL, model="tiny-20k", instructions=long_instructions) or "")
-      and says(MIX, model="tiny-20k", instructions=long_instructions) is None)
+long_instructions = INSTRUCTIONS + "More instructions. " * 1000
+check("oversized fixed instructions cannot fit a reader or a final reader",
+      "reader prompt" in (says(ANSWER_FINAL, model="tiny-20k", instructions=long_instructions) or "")
+      and "fixed final prompt" in (says(MIX, model="tiny-20k", instructions=long_instructions) or ""))
 
 # ======================================================================================
 # The group chat (spec 6.4, 10.2)
@@ -1071,7 +1082,7 @@ def copier(kind, n, prompt):
     return "Nothing relevant in this piece."
 model = Model(copier)
 reply = box(plan_for(f), source, model)
-report = json.loads(step_output(reply, "Readers", plan_for(f)))["reports"][0]["report"]
+report = model.prompts("final")[0].split("=== REPORT 2")[0]
 check("passages: a passage that is in the piece is marked as found, also when its line breaks differ",
       "The board approved model version 6 on 2026-03-02, after review.\n[found word for word in the piece]" in report
       and "### REC-0002\n[found word for word in the piece]" in report)
@@ -1110,16 +1121,16 @@ check("shared: the named file is not a piece: two pieces, two readers, each told
       err is None and numbers["pieces_max"] == 2 and len(model.prompts("reader")) == 2 and "piece 1 of\n2 (file 01-a.md)" in model.prompts("reader", 1)[0]
       and [r["where"] for r in json.loads(step_output(reply, "Readers", shared_plan))["reports"]] == ["file 01-a.md", "file 02-b.md"])
 check("...and it is in every reader's prompt, word for word, under a heading that says every reader has it, before the piece",
-      all("\nMATERIAL THAT EVERY READER IS GIVEN (file 00-policy.md)\n\n" + POLICY + "\nYOUR PIECE OF THE RECORDS\n" in p for p in model.prompts("reader"))
-      and "POLICY:" not in model.prompts("final")[0] and reply["status"] == "completed")
+      all("\nMATERIAL THAT EVERY READER IS GIVEN (file 00-policy.md)\n\n==== 00-policy.md ====\n" + POLICY + "\n\nYOUR PIECE OF THE RECORDS\n" in p for p in model.prompts("reader"))
+      and "POLICY:" in model.prompts("final")[0] and reply["status"] == "completed")
 check("...the trace names it apart from the pieces", "given to every reader beside its piece: file 00-policy.md" in intake_reads(reply, shared_method, "shared")[2])
 check("a case without the shared file is a mistake", says(SHARED, cases={"case_a": with_policy, "case_b": {"01-a.md": "x\n"}})
       == "case_b: bundles/case_b/ has no file 00-policy.md, which chunking.txt names as the file every reader is given (shared)")
 check("a case that holds only the shared file is a mistake", (says(SHARED, cases={"case_a": {"00-policy.md": POLICY}}) or "").startswith(
-      "case_a: bundles/case_a/ holds only the shared file"))
+      "case_a: bundles/case_a/ needs at least one ordinary"))
 heavy = {**with_policy, "00-policy.md": "a long policy line\n" * 1100}
 check("the size rule counts the shared file: pieces that pass alone are refused when the shared file pushes a prompt over",
-      "does not fit tiny-20k" in (says(SHARED, model="tiny-20k", cases={"case_a": heavy}) or "")
+      "tiny-20k: reader prompt" in (says(SHARED, model="tiny-20k", cases={"case_a": heavy}) or "")
       and says(FILES, model="tiny-20k", cases={"case_a": {k: v for k, v in with_policy.items() if k != "00-policy.md"}}) is None)
 check("shared belongs to split = files", says(MIX + "shared = policy.md\n") == "chunking.txt line 5: shared belongs to split = files, not to split = consecutive")
 fc = folder("shared-chat", SHARED.replace("final reader", "discussion"), cases={"case_a": with_policy})
@@ -1131,8 +1142,8 @@ check("in a group chat every turn has the shared file too", len(model.prompts("t
 # Overlap and boundary in the file and in the plan (spec 5.1)
 # ======================================================================================
 check("overlap must be a whole number from 0 to half of piece", says(MIX + "overlap = 1001\n") == "chunking.txt line 5: overlap = 1001 must be a whole number from 0 to half of piece (1000)"
-      and says(MIX + "overlap = 1000\n") is None and says(FILES + "overlap = 10\n", cases={"case_a": CASE}) == "chunking.txt line 4: overlap belongs to split = consecutive, not to split = files"
-      and says(FILES + "boundary = ###\n", cases={"case_a": CASE}) == "chunking.txt line 4: boundary belongs to split = consecutive and split = interleaved, not to split = files")
+      and says(MIX + "overlap = 1000\n") is None and says(FILES + "overlap = 10\n", cases={"case_a": CASE}) is None
+      and says(FILES + "boundary = ###\n", cases={"case_a": CASE}) is None)
 f = folder("overlap", MIX + 'overlap = 400\nboundary = "### "\n', cases={"case_a": records})
 model = Model()
 reply = box(plan_for(f), records, model)
@@ -1280,6 +1291,154 @@ check("the counters of batch.json add up over complete, partial and failed cases
 check("a case of unknown coverage is left out of the counters and counted under coverage_unknown", t["coverage_unknown"] == 1)
 t = chunking.totals([made_line("m1", None), made_line("m1", None, error="blocked: stage query failed")])
 check("with no case of known coverage the counters are null, not zero", t["readers"] is None and t["coverage_unknown"] == 1 and t["partial"] == 0)
+
+# ======================================================================================
+# Multi-file input, sizing and shared references (December 11 specification).
+# ======================================================================================
+auto = MIX.replace("piece = 2000\n", "")
+huge = {"c": "x" * 120000}
+for size in ("", "piece = auto\n", "piece = 150000\n", "piece = 150001\n"):
+    f = folder("models", auto + size, cases=huge)
+    method = chunking.read_method(f)
+    err, counts = chunking.check_sizes(method, huge, {"gemma4-31b": 500000, "unknown": 500000}, BUDGET, TEXTS)
+    expected = 2 if "150001" in size else 1 if "150000" in size else 0
+    check(f"per-model defaults and warning count for {size.strip() or 'omission'}",
+          err is None and counts["pieces_min"] == 1 and counts["pieces_max"] == (1 if expected else 2)
+          and (counts["warning"] or "").count("WARNING") == expected and counts["calls"] == (6 if expected else 7))
+check("the signed plan resolves the model default",
+      settings_in(yaml.safe_load(plan_for(folder("auto", auto), "gemma4-31b"))["steps"][1])["piece"] == 150000)
+for wrong in ("strict = yes", "buffer = -1", "buffer = 100", "buffer = 1.5", "final_shared = sometimes"):
+    check("reject " + wrong, bool(says(auto + wrong)))
+check("strict accepts only yes or no", bool(says(FILES + "strict = true", cases={"case_a": CASE})))
+check("no final_shared setting with rule, no interleaved overlap",
+      bool(says(RULE + "final_shared = no")) and bool(says(INTER + "overlap = 10")))
+check("automatic sizes also limit overlap", "Reduce overlap" in says(auto + "overlap = 20000"))
+check("a long line after a repeated tail makes progress", all("X" in p["text"] for p in
+      pieces_of("a\n" * 1000 + "X" * 3000, 2000, overlap=500)[1:]))
+
+one = {"a.log": "abc\n", "shared/dir/people": "Name: Alice", "shared/policy": "Only managers."}
+two = {"b.log": "xyz", "shared/list": "Only Bob."}
+for split in ("consecutive", "files", "interleaved"):
+    mix = auto.replace("consecutive", split).replace("final reader", "discussion")
+    f = folder("isolation", mix, cases={"case_a": one, "case_b": two})
+    for case, own, other in (("case_a", "Name: Alice", "Only Bob."), ("case_b", "Only Bob.", "Name: Alice")):
+        plan = plan_for(f, case=case)
+        upload = bi.case_data(f, case, chunking.read_method(f))[1]
+        model = Model(lambda kind, n, p: {"reader": "report", "turn": "NOTHING", "final": ANSWER}[kind])
+        reply = box(plan, upload, model)
+        check(f"{split} {case}: isolated references once per prompt, including discussion",
+              reply["status"] == "completed" and len(model.calls) == 3 and own not in plan
+              and all(p.count(own) == 1 and other not in p for _, _, p in model.calls))
+check("a legacy reference conflicts with shared/", "uses both" in says(FILES + "shared = a.log", cases={"c": one}))
+check("shared material needs evidence", "ordinary evidence" in says(auto, cases={"c": {"shared/only": "x"}}))
+check("invalid nested references are rejected", "shared/deep/bad" in says(auto, cases={"c": {**one, "shared/deep/bad": b"\xff"}}))
+mixed = folder("mixed", auto, cases={"case_a": one, "case_b": '[{"name":"shared/fake","text":"literal"}]'})
+check("mixed flat and directory plans use explicit input types",
+      all(settings_in(yaml.safe_load(plan_for(mixed, case=c))["steps"][1])["directory"] == d
+          for c, d in [("case_a", True), ("case_b", False)]))
+(mixed / "bundles/case_a.md").write_text("duplicate")
+check("a case cannot have two input forms", "both" in bi.preflight(mixed, "small-40k", max_tokens=BUDGET))
+
+# Test the last byte in the buffered body independently of the character cap.
+S = chunking.settings(chunking.read_method(folder("files-limit", FILES)), 20000, BUDGET, TEXTS)
+fixed = len(chunking.common["reader_prompt"](S, {"n": 1, "where": "file a", "text": ""}, 1).encode())
+for buffer in (0, 20, 80):
+    limits = dict(S, buffer=buffer, window=fixed + BUDGET + chunking.FRAME_TOKENS + 1000)
+    for extra in (0, 1):
+        text = "雪" * 50 + "a" * ((100 - buffer) * 10 - 150 - len("==== a ====\n") + extra)
+        pieces = chunking.split_data(limits, chunking.upload_of([("a", text)]))
+        check(f"buffer {buffer}, {extra} bytes over target", len(pieces) == 1 + extra
+              and "".join(p["text"].split("\n", 1)[1] for p in pieces) == text)
+for extra in (0, 1):
+    upload = chunking.upload_of([("a", "a" * (2000 - len("==== a ====\n") + extra))])
+    check(f"explicit character cap, {extra} over", len(chunking.split_data(dict(S, piece=2000), upload)) == extra + 1)
+large_files = {"a": records, "b": records.replace("REC-", "LOG-"), "c": "tiny"}
+f = folder("files-cuts", FILES + 'piece = 2000\nboundary = "### "\noverlap = 300\n', cases={"case_a": large_files})
+err, method, texts, counts = bi.chunking_of(f, "small-40k", BUDGET)
+upload = bi.case_data(f, "case_a", method)[1]
+readers = Model()
+reply = box(plan_for(f), upload, readers)
+parts = json.loads(step_output(reply, "Split", plan_for(f)))
+check("local subdivision agrees with the signed plan, overlap stays in its file",
+      counts["warning"].count("WARNING: case_a, file") == 2 and len(parts) == counts["pieces_max"] == len(readers.prompts("reader"))
+      and parts[-1]["text"] == "==== c ====\ntiny" and "(continued)" in parts[1]["text"]
+      and all(len(p["text"]) <= 2000 and not ("REC-" in p["text"] and "LOG-" in p["text"]) for p in parts))
+
+quotes = {"a": "in both\npiece only", "b": "other file", "shared/dir/list": "in both\nref only\nPRIVATE BLOCK",
+          "shared/second": "ref   only", ".skip/bad": b"\xff"}
+f = folder("quotes", PASSAGES.replace("final reader", "discussion") + "final_shared = no\n", cases={"case_a": quotes})
+plan = plan_for(f)
+method = chunking.read_method(f)
+upload = bi.case_data(f, "case_a", method)[1]
+S = settings_in(yaml.safe_load(plan)["steps"][1])
+copied = "\n---\n".join(["piece only", "ref only", "in both", "piece only other file", "==== a ====", "invented"])
+def copying(kind, n, prompt):
+    return {"reader": copied, "turn": "NOTHING", "final": ANSWER}[kind]
+model = Model(copying)
+reply = box(plan, upload, model)
+line, _, trace = intake_reads(reply, method, "quotes", S, upload)
+forwarded = model.prompts("final")[0]
+for mark in ["piece only\n[found word for word in the piece]", "ref only\n[found word for word in shared/dir/list, shared/second]",
+             "in both\n[found word for word in the piece, shared/dir/list]", "piece only other file\n[NOT found",
+             "==== a ====\n[NOT found", "invented\n[NOT found"]:
+    check("quote attribution in discussion, final prompt and local trace: " + mark.splitlines()[0],
+          all(mark in p for p in [forwarded, model.prompts("turn")[0], trace]))
+check("raw reports contain no new matches, final opt-out omits the full reference block",
+      json.loads(step_output(reply, "Readers", plan))["reports"][0]["report"] == copied
+      and "PRIVATE BLOCK" not in forwarded and "PRIVATE BLOCK" in model.prompts("turn")[0])
+hidden = intake_reads(box(plan, upload, Model(copying), only_output=True), method, "quotes-hidden", S, upload)
+check("withheld reports give the same answer without trace reconstruction", hidden[0]["output"] == line["output"]
+      and hidden[2] is None)
+
+# ======================================================================================
+# Run the tutorial folders through the real intake, plans and local graders. Only the
+# network runner is replaced. Never require access to a benchmark checkout or provider.
+# ======================================================================================
+def examples_check():
+    root = TMP / "tutorials"
+    root.mkdir()
+    for name in ("plan_bench.yaml", "question_bench.txt"):
+        shutil.copy(HERE / name, root)
+    run = subprocess.run
+
+    def stand_in(cmd, **kw):
+        if cmd != ["./run_audit.sh"]:
+            return run(cmd, **kw)
+        env = kw["env"]
+        out = Path(env["OUT"])
+        plan = Path(env["PLAN"]).read_text()
+        data = Path(env["DATA"]).read_text()
+        config = json.loads((out.parent / "config.json").read_text())
+        source = Path(config["artefact"])
+        case = source.name if source.is_dir() else source.stem
+        if source.is_dir():
+            assert json.loads(data) == json.loads(chunking.upload_of(chunking.case_files(source)[1]))
+            assert settings_in(yaml.safe_load(plan)["steps"][1])["directory"]
+        field = "self_approved" if case.startswith("case_") else "bob_wrote"
+        answer = json.dumps({field: case in ("case_01", "north", "both")})
+        model = Model(lambda kind, n, p: "NOTHING" if kind == "turn" else answer)
+        reply = box(plan, data, model, one_pass=answer)
+        (out / "results.json").write_text(json.dumps(reply))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    with patch.object(bi, "HERE", root), patch.object(bi, "SLBENCH_REPO", root / "absent"), \
+         patch.object(bi, "PAUSE_AFTER_FAILURE", 0), patch.object(subprocess, "run", stand_in):
+        for path in sorted((HERE / "examples").iterdir()):
+            if path.is_dir():
+                with contextlib.redirect_stdout(io.StringIO()):
+                    status = bi.main(path)
+                batch, = (root / "bench").glob(f"*-{path.name}-gemma4-31b")
+                check(f"example {path.name}: real intake, portable grader and both answers",
+                      status == 0 and (batch / "grade.md").read_text().count("— correct") == 2)
+    batch, = (root / "bench").glob("*-who-wrote-*")
+    rows = [json.loads(line) for line in (batch / "results.jsonl").read_text().splitlines()]
+    rows[0]["output"] = None
+    rows[1]["output"] = {"bob_wrote": True}
+    (batch / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    grade = run([sys.executable, "./grade.py", "--out", str(batch)], cwd=batch, capture_output=True, text=True, check=True)
+    check("a missing answer is distinct from a wrong one", "— missing" in grade.stdout and "— incorrect" in grade.stdout)
+
+examples_check()
 
 # ======================================================================================
 # The running service accepts a chunked plan (creates a plan and nothing more; costs nothing)

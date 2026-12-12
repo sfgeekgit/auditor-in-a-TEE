@@ -8,16 +8,19 @@
 # (the box fills an LLM step's prompt name after name, so a {data1} inside an agreement would pull
 # in the whole of the lab's data); its size is checked before it is sent; and it makes no call
 # after a failure before it (the box runs every step of a stage even after one has failed).
-# The final reader never sees the data, only what the readers handed forward.
+# The final reader can also receive this case's shared references.
 
 try:
     S = json.loads(SETTINGS_TEXT)
     reports = json.loads(step_2_output)["reports"]     # not JSON when a step before failed: no call
+    _, shared = pieces_and_shared(step_1_output)
+    if S["read"] == "passages":
+        reports = marked_reports(S, data1, reports)
     discussion = json.loads(step_3_output) if S["recombine"] == "discussion" else None
     if not any(r["status"] == "read" for r in reports):
         result = NO_REPORT
     else:
-        reply, status, tries = call(S, ask, final_prompt(S, reports, discussion))
+        reply, status, tries = call(S, ask, final_prompt(S, reports, discussion, shared))
         result = {"ok": reply, "too large": TOO_LARGE, "out of budget": FINAL_BUDGET, "failed": FINAL_NO_ANSWER}[status]
 except Exception:
     result = STEP_FAILED

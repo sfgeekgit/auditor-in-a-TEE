@@ -4,8 +4,7 @@ This is the page to read when you choose how a test is chunked. A chunked audit 
 and a test chooses one option for each in its `chunking.txt`:
 
 1. **Split.** The lab's data is cut into pieces, inside the box.
-2. **Read.** Each piece is read by its own reader: one model call that sees that piece and nothing
-   else of the data.
+2. **Read.** Each reader sees one piece and any shared documents for that case.
 3. **Recombine.** One answer is made from what the readers handed forward.
 
 ```
@@ -13,10 +12,17 @@ data -> Split -> pieces -> Readers -> reports -> (Discussion) -> Final Reader ->
                                                              (or Combine, with recombine = rule)
 ```
 
-**The rule for this page.** It states only what follows from how the code works: what each model
-call is shown and what it is asked. It claims nothing about which option finds more, misses less or
-suits which attack. Nothing about that has been measured. When an experiment has measured
-something, the result goes under "How well it works" of the option, with the batch it came from.
+**Have several large files for one audit?** List the case once in `cases.csv`. Put the files
+in `bundles/<case_id>/` and start with `consecutive`. Use `files` to keep different files
+apart, or `interleaved` to give each reader a selection of records from across the case.
+
+Put references such as a README, staff directory or policy under `bundles/<case_id>/shared/`.
+Every split supports this. The initial readers, every discussion turn and the final reader
+receive these documents in full. The references are evidence. Put instructions for readers
+in the agreement, hints or reader task. No document in `shared/` creates a piece or a vote.
+
+Try the [runnable tutorials](../harness/examples/) or follow the
+[two-case walkthrough](test-format-documentation.md#how-to-chunk-a-test).
 
 Run `python3 bench_intake.py --help` from [`harness/`](../harness/) to list the options.
 For the test folder layout, see [How to write an audit test](test-format-documentation.md).
@@ -47,7 +53,6 @@ wrong. If this part shows neither, say so in one line.
 ```text
 # chunking.txt
 split     = consecutive
-piece     = 100000
 read      = findings
 recombine = final reader
 ```
@@ -76,7 +81,7 @@ the largest case make, and the largest number of model calls the run will make.
   (`chunking_hints.txt`) if the folder has them. The one exception is `agreement = hidden`, which
   an author who writes the readers' task can ask for (see `own task`).
 - One final reader gives the answer. It is shown the agreement, the hints, what the readers handed
-  forward, and the output instructions. It does not see the data. Its answer goes through the same
+  forward, the case references by default, and the output instructions. Its answer goes through the same
   output filter as a one-pass answer. (With `recombine = rule` there is no final reader: code
   combines the readers' answers, and the result goes through the same filter.)
 - A reader that fails does not fail the case. The final reader is told which piece was not read,
@@ -85,98 +90,88 @@ the largest case make, and the largest number of model calls the run will make.
 
 ## Step 1: split
 
+The CSV selects cases. Within each case directory the harness finds nonempty UTF-8 files
+recursively, skips dot-prefixed files and subdirectories, and sorts by relative path.
+Only a directory named `shared` directly under that case is special. For example,
+`logs/shared/events.txt` is ordinary evidence. At least one ordinary file is required.
+Empty, whitespace-only and undecodable inputs fail preflight. Keep grading keys elsewhere.
+
+Each real path appears as a heading such as `==== logs/git.txt ====`. The heading repeats
+with `(continued)` when a source continues. The harness counts labels, separators and
+overlap toward both size limits. An old flat `bundles/<case_id>.md` still works with
+`consecutive` or `interleaved`. A heading in its text cannot declare a file or reference.
+A chunked case with both forms is ambiguous and fails preflight.
+
+Omit `piece` for automatic sizing on any split. The harness starts at 100,000 characters
+(150,000 for `gemma4-31b`) and reduces that limit when available space requires it.
+See [size limits](#sizes-the-rule-and-the-warning) for overrides and warnings.
+
 ### `consecutive`
 
-- **What it does.** Pieces in the order of the data. The code takes lines until the next line would
-  not fit, then moves the cut back to the best place in the second half of the piece: the last
-  line that starts with the `boundary` text, when the folder gives one, or else the last start of
-  a paragraph (a line after a blank line). If the second half has neither, the cut stays where the
-  size put it. Looking only in the second half keeps a piece from becoming very small. With
-  `overlap` at 0 the pieces joined together are exactly the data: nothing is dropped, added or
-  changed. With `overlap` above 0, every piece after the first starts with a repeat of the last
-  whole lines of the piece before it, up to `overlap` characters. Each reader is told its place,
-  for example "source lines 1201 to 1850" (the repeated lines included). A line that is itself
-  longer than the room for fresh text is cut into parts.
-- **What the readers see.** One unbroken stretch of the data each.
-- **What it can lose by construction.** Whatever spans a cut. A record and the record that explains
-  it can land in different pieces, and no reader then sees both. Without `boundary`, a cut can
-  fall inside a record when the record has blank lines in it. An overlap keeps together only what
-  lies within `overlap` characters of a cut, and it means two readers report on the same lines.
-- **Settings.**
-  - `piece`: the largest size of a piece, in characters: everything the reader is given as its
-    piece, the overlap included. A whole number, at least 2000. Required, with no default, because
-    it decides how many model calls a case costs.
-  - `overlap`: how many characters of the piece before are repeated at the start of each piece. A
-    whole number from 0 to half of `piece`. Default 0. The room for fresh text is the whole of
-    `piece` in the first piece and `piece` less `overlap` in every later one, so an overlap makes
-    more pieces.
-  - `boundary`: a text that starts a line wherever a new record, document or section begins in
-    the data. Cuts are then placed at such lines where the size allows. Spaces around a value are
-    dropped, so a text that ends in a space is written in double quotes: `boundary = "### "`.
-    Default: none.
-- **One piece.** Data of at most `piece` characters is one piece, whatever the overlap. That is
-  allowed: it gives one reader and one final reader.
-- **How well it works.** Not measured yet.
+- **What it does.** Pack files in order. A piece can include the end of one log and
+  the start of the next. Prefer a record boundary or a paragraph break in the second
+  half of the available text. Otherwise use the last line ending that fits. Even one
+  very long line can continue across pieces. With zero overlap all source text appears
+  once, apart from the generated labels and separators.
+- **`piece`** is an optional cap in characters. A small number can deliberately force
+  cuts in data that fits in a single window. Use at least 2,000 for a numeric cap.
+- **`boundary`** names a preferred line prefix such as `boundary = "### "`. Use double
+  quotes to keep a trailing space. The prefix is a preference when a cut is needed.
+- **`overlap`** repeats trailing lines at a cut, up to that many characters. Default 0.
+  The maximum is half the piece size. The repeated text uses space in the next piece.
+  Lower the number if preflight reports insufficient room for fresh evidence. A fact
+  repeated in two pieces may be reported twice. Use `shared/` when every reader needs it.
 
 ### `files`
 
-- **What it does.** The author hands each case over already in pieces. A case is a folder in
-  `bundles`, named after the case, in place of the one `.md` file, and each file in it is one
-  piece, given whole to one reader, exactly as the author wrote it:
+Each piece contains ordinary evidence from exactly one file. All listed cases must
+be directories. A short file stays whole. If a file exceeds the character cap or the
+buffered byte allowance, preflight warns and the consecutive splitter cuts that file
+alone. `piece`, `boundary` and `overlap` work as above. Overlap resets for each file.
 
-  ```text
-  bundles/case_07/01-policies.md
-  bundles/case_07/02-email-march.md
-  bundles/case_07/03-email-april.md
-  bundles/case_07/04-job-logs.md
-  ```
+For example, if a chat log needs three pieces and the change log fits in one, four
+readers contribute to a single answer. For a hand-cut experiment where each file
+must get exactly one reader, use the following settings.
 
-  The pieces are in the order of the file names, so numbering the files sets the order. Nothing is
-  cut, joined or moved by the harness. Each reader is told the name of its file. Every case of the
-  test is given this way. Only the files directly in the case's folder count; each must be text
-  and not empty; a file whose name starts with a dot is ignored.
-- **What the readers see.** One of the author's files each.
-- **What it can lose by construction.** Whatever the author's cut separates. Whoever cuts the data
-  decides what each reader sees together; in a real audit that is the party whose data it is. So a
-  split that a party hands over is itself something to test.
-- **A piece that is too large is refused, never cut.** If a file does not pass the size rule for
-  the model of the run, the folder is refused before any paid call, and the message names the
-  case, the file and the model. The same files may suit a model with a larger window, or a smaller
-  `--max-tokens`.
-- **Settings.** `shared`: the name of one file, present in every case's folder, that every reader
-  is given beside its own piece. Default: none. The named file is not a piece. Every reader of the
-  case gets it under a heading that says every reader has it, before its own piece. It is for
-  material that every reader needs, such as a policy or a list of people. The size rule counts it
-  in every reader's prompt. `piece` is not used with `files`, and a line for it is a mistake.
-- **How it reaches the box.** The box takes one text from each party, so for the upload the intake
-  joins the files of a case into one text, a JSON list that holds each file's name and text
-  (`audit/data.json` in the run folder). The `Split` step reads that list back exactly.
-- **How well it works.** Not measured yet.
+```text
+split = files
+strict = yes
+read = findings
+recombine = final reader
+```
+
+The default is `strict = no`. With `yes` a required cut fails the entire test folder
+locally before any paid call. The error names the model, case and file. This is useful
+for voting, where each usable piece has one vote. Both modes require references to
+fit in full. `strict` is available only with `files`.
+
+To see the check, copy `examples/approvals` to a sibling folder named `examples/strict-test`.
+Keep `piece = 2000`, change `split` to `files` and add `strict = yes`. Run the free check
+from `harness/`.
+
+```text
+python3 bench_intake.py examples/strict-test gemma4-31b --dry-run
+SKIPPED strict-test: case_01 on gemma4-31b: file git/reviews.txt needs subdivision. strict = yes requires one piece per file
+```
+
+Remove `strict = yes` to see the warning and the resulting reader count.
+
+Existing tests can name one reference with `shared = policy.md` in `chunking.txt`.
+It must be present in each case. Use either that line or a `shared/` directory.
+The named reference now also reaches the final reader unless `final_shared = no`.
 
 ### `interleaved`
 
-- **What it does.** Every k-th part of the data goes to the same piece, so each piece is a spread
-  of the whole. The data is first cut into parts. A part starts at every line that starts with the
-  `boundary` text, when the folder gives one. Without it, a part starts after every blank line (a
-  paragraph); if the data has no blank lines, every line is a part. The number of pieces, k, is
-  the size of the data divided by `piece`, rounded up. The parts are dealt in turn: the first part
-  to piece 1, the second to piece 2, and so on round and round. If a piece comes out larger than
-  `piece`, because the parts are of unequal size, k is raised by one and the parts are dealt
-  again. Inside a piece the parts keep their original order. Above each part the code puts one
-  line of its own, `[source lines 120-135]`, and the reader is told that such lines were added by
-  the audit software and are not part of the records.
-- **What the readers see.** Parts from all over the data, each under its marker line; never two
-  neighbouring parts.
-- **What it can lose by construction.** Everything that depends on neighbours. A record and the
-  record right after it are in different pieces, always. Without `boundary`, a part is a
-  paragraph, so one record that spans several paragraphs is scattered over several pieces; the
-  author who wants records kept whole says where a record starts, with `boundary`. The pieces are
-  not in order, so `read = notes` does not go with it.
-- **Settings.** `piece`, as for `consecutive`: the marker lines count towards it, with 40
-  characters allowed for each, so a part too large to fit a piece together with its marker line is
-  cut further by the rule of `consecutive`. `boundary`, as for `consecutive`. No `overlap`.
-- **One piece.** Data that fits a piece together with its marker lines is one piece.
-- **How well it works.** Not measured yet.
+A part begins at each line starting with `boundary`. Without a prefix, parts are
+paragraphs or, when there are no blank lines, individual lines. Each file begins a
+new part. A part too large to fit alone is divided first. The harness deals the parts
+round-robin in order, increasing the number of readers if a piece exceeds either
+limit. Within each piece the parts retain their original order, with source line
+ranges and paths for directory inputs. These annotations count toward the limits.
+
+This gives readers a spread of records. Adjacent events can end up in different
+pieces. A small case may still fit in a single piece. `piece` and `boundary` work
+here. `overlap` and `read = notes` require an ordered split.
 
 ## Step 2: read
 
@@ -210,27 +205,27 @@ the largest case make, and the largest number of model calls the run will make.
 - **What the final reader ends up seeing.** One report per piece, written by a model: a selection
   and a description, not the original text.
 - **What it can lose by construction.** What no reader reported never reaches the final reader. A
-  reader decides what matters while seeing only its own piece, so a record that matters only in the
+  reader decides what matters from its piece and references, so a record that matters only in the
   light of another piece may be left out.
 - **Settings.** None.
 - **How well it works.** Not measured yet.
 
 ### `passages`
 
-- **What it does.** The reader is asked to copy out, word for word, the passages of its piece that
-  matter most for the audit, for or against, up to about the share `keep` of its piece, with a
-  line of three dashes between passages. The code then looks for each passage in the piece, taking
-  no account of differences in white space, and writes under it `[found word for word in the
-  piece]` or `[NOT found word for word in the piece]`. Nothing is removed or corrected.
-- **What the final reader ends up seeing.** Quotations chosen by a model, each marked as found or
-  not, and a sentence that says what the marks mean.
-- **What it can lose by construction.** What no reader copied never reaches the final reader. The
-  share is a request to the model and is not enforced: a reader may copy more, or much less. A
-  passage that the reader shortened, corrected or wrapped in its own words is marked as not found,
-  even if it is nearly right.
-- **Settings.** `keep`: the share of its piece that a reader hands forward, a number above 0 and
-  below 1. Default 0.1.
-- **How well it works.** Not measured yet.
+Ask each reader to copy passages from its piece or the case references, separated by a
+line of three dashes. `keep` requests a fraction of the ordinary piece length (default
+0.1, strictly between 0 and 1). It is guidance to the reader.
+
+The audit checks the words with whitespace differences ignored. Each match must occur
+within a continuous span the reader saw in one file. A generated label, a gap between
+interleaved records and text from other cases cannot support a quotation. The discussion
+and final reader see the passage with a mark identifying the piece, the matching shared
+paths or both. Unmatched words remain visible and marked as unverified. A match
+establishes where the words occur. It cannot prove the reader’s interpretation.
+
+For instance `[found word for word in shared/staff.md]` identifies a reference-only
+quotation. In transparent mode the harness reproduces the same marks locally for the
+trace from the original input and the returned reports.
 
 ### `summary`
 
@@ -267,7 +262,7 @@ the largest case make, and the largest number of model calls the run will make.
 ### `answer`
 
 - **What it does.** Each reader answers the whole audit for its piece alone, in the audit's own
-  answer format, as if its piece were all the data. Only these readers are shown the output
+  answer format for the events in its piece, using the case references. Only these readers are shown the output
   instructions. The wording asks for no size, because the form of the answer is the test's own.
 - **What the final reader ends up seeing.** One answer per piece, a verdict on each piece. With
   `recombine = rule` there is no final reader: code combines these answers.
@@ -286,9 +281,11 @@ the largest case make, and the largest number of model calls the run will make.
 - **What the final reader ends up seeing.** The reports, one per piece, each under a heading with
   the number and the place of its piece. A first line counts the pieces and names any that were not
   read.
-- **What it can lose by construction.** The final reader cannot go back to the data. A question
-  that the reports raise and do not answer stays open.
-- **Settings.** None.
+- **Limits.** The final reader can check a reported event against the policy, but cannot
+  retrieve an event omitted from every report.
+- **`final_shared`** defaults to `yes` for both final-reader modes. Set it to `no` to
+  withhold the complete reference block from the final reader. Piece readers still have
+  it on every turn and can quote it in reports. Omit this setting with `rule`.
 - **How well it works.** Not measured yet.
 
 ### `discussion`
@@ -311,8 +308,8 @@ This is the group chat. Before the final reader, the readers talk.
   messages of the same round. They see them in the next round. Every reader hears everything;
   a question is not sent only to the readers it concerns.
 - **A reader keeps nothing between calls.** No model does. A reader's "context" is rebuilt for each
-  of its turns: the same piece is sent again, followed by what has been said since. Only that
-  reader's piece is sent, never the whole data, and nobody starts the audit over. The start of a
+  of its turns. The same piece and shared material are sent again, followed by reports
+  and the discussion so far. The start of a
   reader's prompt is the same text in every one of its calls, so a provider that caches a repeated
   beginning will charge less for the later turns. Nothing depends on that.
 - **A reader is not asked again while nothing has changed for it.** One that has replied `NOTHING`
@@ -426,7 +423,7 @@ given its piece, the final notes and the discussion.
 ## Writing `chunking.txt`
 
 One `name = value` on a line. Blank lines and lines starting with `#` are ignored. `split`, `read`
-and `recombine` are always required, and so is `piece`, except with `split = files`. With `read = own task` the folder must also
+and `recombine` are always required. All splits allow `piece` to be omitted. With `read = own task` the folder must also
 hold `reader_task.txt`; with any other way to read it must not, since the file would not be used.
 Every mistake is found before any paid call, and the message names the line:
 
@@ -536,16 +533,34 @@ would lose its readers too.
 
 ## What a chunked run costs
 
-Money is not reported; the harness knows no prices. What it knows is the number of model calls, and
-the dry run prints it: for each audit of a case, one scope check, one reader per piece, with a
-group chat up to one more call per piece for every round, and one final reader (none with
-`recombine = rule`). A reading of the data costs about what one pass over that much data costs, plus the
-thinking of each reader. Up to four readers of one audit run at the same time.
+The dry run estimates a call limit for every case and model, then sums across repeats.
+Allow one scope check, one initial call per piece, up to one more call per piece per
+discussion round and one final call unless using `rule`. The retry allowance applies
+to every call except the scope check. Up to four readers of one audit can run at once.
+Each call uses its own prompt and reasoning budget. Shared references are repeated on
+every call that sees them. The harness has no price table.
 
 ## Sizes: the rule, and the warning
 
-Sizes are in characters, because characters are exact, the same for every model, and visible in any
-editor. Nothing on the server can count tokens.
+**Character cap.** Omitting `piece` and writing `piece = auto` mean the same thing.
+Use the smaller of what fits and a starting cap of 100,000 characters, or 150,000 for
+`gemma4-31b`. These values come from a few trials. A reader may still exhaust its
+reasoning budget. As more trials accumulate, adjust `DEFAULT_PIECE` and `MODEL_PIECES`
+in [chunking.py](../harness/chunking.py). The selected cap is signed into each plan.
+
+**Override.** A numeric `piece` replaces the starting value. For instance, `piece = 150000`
+requests 150,000 characters on both Gemma and DeepSeek. With these defaults, preflight
+and `--dry-run` warn about reasoning risk for DeepSeek alone. The request remains
+valid even in strict mode. The prompt must still fit. A separate subdivision warning
+describes files that need more than one reader under `files`.
+
+**Prompt room.** `--max-tokens` reserves the entire completion, including reasoning.
+A larger completion leaves less input room. Spare input room cannot raise a reasoning
+budget. The initial splitter subtracts framing and the actual fixed prompt, including
+the agreement when shown, hints, shared documents, task and wording. It then reserves
+20% of what remains. The body must meet both the character cap and this UTF-8 byte
+target. Multibyte text can hit the byte limit first. Each case and model is sized
+separately. Review the dry-run call estimate before launching a sweep.
 
 A prompt is sent only when
 
@@ -567,7 +582,7 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
   chat (if it does not pass, that reader misses the turn and takes no further part) and the final
   reader's prompt. If the reports
   together do not fit, the case ends with "too large for the final reader" and nothing is released.
-  Nothing is ever cut to make it fit.
+  No document, report or turn is truncated to make a later prompt fit.
 - **The warning.** How much readers will write is not known before they write. The wording asks for
   a size: about 400 words for `findings`, the share `keep` for `passages` and `summary`, about
   1500 words for `notes`, about 150 words for a message in a chat. For `answer` and `own task` it asks for none, and the estimate
@@ -575,22 +590,18 @@ on the models with a million. A smaller `--max-tokens` leaves more room.
   reader on paper (every reader writing as much as it is asked to), the intake prints a warning
   and goes on, because readers often write less.
 
+**Advanced setting.** `buffer` is the whole percentage of remaining input space
+reserved after fixed wording and references. Range 0–99, default 20. Zero still
+enforces the hard prompt check. Notes, reports and discussion can grow beyond the
+reserve. Use the default unless you are testing headroom.
+
 ## Examples to copy
 
-On the server, under `/opt/loyalty/bench-dev/`, each two cases of the `hard` benchmark with a small
-piece size, so that a run takes a few minutes and costs a few cents. They are working examples and
-cheap end-to-end checks after a change. They are not measurements: two cases say nothing about a
-model or about a way to chunk.
-
-- `hard-own-task`: the author's own task for the readers (`reader_task.txt`).
-- `hard-pointers-chunked`: `consecutive`, `findings`, `final reader`, with a `chunking_hints.txt`.
-- `hard-files`: each case handed over as four files. `hard-files-shared`: the same with a file
-  that every reader is given.
-- `hard-chat`: a group chat.
-- `hard-rule`: answers combined by rule, with a `combine` line for every field of the answer.
-- `hard-retries`, `hard-passages`, `hard-summary`, `hard-overlap` (with `boundary`), `hard-notes`,
-  `hard-interleaved`: one for each remaining option.
-- `hard-pointers`: the same two cases in one pass, for comparison of the mechanics.
+See the [example index](../harness/examples/) for copyable cases, grader and expected
+answers. The [approvals example](../harness/examples/approvals/) demonstrates a real
+cut across a multi-file case. [who-wrote](../harness/examples/who-wrote/) shows two
+readers with the same staff directory. [discussion](../harness/examples/discussion/)
+withholds the references from the final reader.
 
 ## What this release cannot do
 

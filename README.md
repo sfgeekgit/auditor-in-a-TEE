@@ -274,13 +274,16 @@ does not serve them, so those audits cannot run on the production path, and `swe
 [Benchmark intake](docs/EXTENDING.md#benchmark-intake-any-benchmark-folder-through-the-box-one-command) and
 [Entry points and deprecation](docs/EXTENDING.md#entry-points-and-deprecation).
 
-A folder that also holds `chunking.txt` is run as a chunked audit: inside the box the export is cut
-into pieces, each piece is read by its own model call, and a final reader answers from what the
-readers handed forward. The file names one choice each for splitting, reading and recombining; a
-folder without it runs in one pass as before. Test authors can read [How to chunk a test](docs/test-format-documentation.md#how-to-chunk-a-test)
-and the [guide to chunking options](docs/chunking-options.md) for every option and how to read a run.
-For implementation details, see [Chunked audits](docs/EXTENDING.md#chunked-audits). Nothing about how well
-any way of chunking works has been measured yet.
+For a large audit, put one or more evidence files in `bundles/<case_id>/` and any
+documents every reader needs in that case’s `shared/`. Add `chunking.txt` to choose
+how to split, read and recombine. Start with `consecutive` for automatic splitting
+across files. A folder without `chunking.txt` runs in one pass as before.
+
+Try `python3 bench_intake.py examples/approvals gemma4-31b --dry-run` from
+[`harness/`](harness/). See the [tiny runnable examples](harness/examples/),
+[test format](docs/test-format-documentation.md#how-to-chunk-a-test),
+[chunking options](docs/chunking-options.md) and
+[implementation notes](docs/EXTENDING.md#chunked-audits).
 
 First batches, 2026-11-04, gemma4-31b, one run each, graded by the folder's own grader. Single
 runs at one temperature: observations, not results. Batch directories under `harness/bench/`. The
