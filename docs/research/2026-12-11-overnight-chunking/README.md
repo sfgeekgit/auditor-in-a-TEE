@@ -5,6 +5,11 @@ The [plan](research-plan.md) is the original study plan after review. No retrosp
 journal was created. The [next study](../2026-12-12-discussion-and-recombination/research-protocol.md)
 tests whether the extra reading or the exchange of information explains the pilot.
 
+## Read the conversations
+
+- [Fourteen moments from a split audit](interesting-quotes-explained.md) starts with a reader withdrawing a finding. Each example explains the question, what each reader could see and what made it into the answer.
+- [Inside six group discussions](discussion-analysis-explained.md) follows questions across rounds, including requests that came too late to receive a reply.
+
 ## Archived sources
 
 - [Interesting quotations](interesting-quotes.md) preserves the original selected passages.

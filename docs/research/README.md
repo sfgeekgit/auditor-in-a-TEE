@@ -13,6 +13,9 @@ and [small examples](../../harness/examples/README.md) explain how to try the me
 The first study's folder uses the evening on which the work was planned. The runs
 took place after midnight Eastern. The follow-up was designed later on December 12.
 
+For a first look at how the readers work together, try [fourteen annotated excerpts](2026-12-11-overnight-chunking/interesting-quotes-explained.md)
+or [the guide to six discussions](2026-12-11-overnight-chunking/discussion-analysis-explained.md).
+
 ## Reading the research record
 
 A protocol records expectations before the new runs. Keep it frozen. Record new
