@@ -103,7 +103,7 @@ The auditor is `plan.yaml`: three steps, one per stage.
    verdict. Change the released fields here, and keep it deterministic.
 
 Each LLM step has `max_tokens` and an optional `reasoning:` (`off`, `low`, `medium`, `high`,
-or `on` for the model's default effort; unset follows the service's `LLM_REASONING`, which is
+`xhigh`, `max`, or `on` for the model's default effort; unset follows the service's `LLM_REASONING`, which is
 `on`). Why it is per step: only the query step benefits from thinking. The input check answers
 with one word in 20 tokens, so it says `reasoning: off`; with reasoning on it would spend the
 budget thinking and never emit the verdict. The output filter is Python and never calls a model.
@@ -588,7 +588,7 @@ using all 64000 tokens to think on a bundle of about 27000 tokens), the closing 
 README: the file skipped, the directory `SKIPPED` with its missing files listed, `hard-pointers`
 2 of 2, exit status 1.
 
-**Flags: the auditor's settings** (added 2026-12-01). Four flags follow the folder and the model:
+**Flags: the auditor's settings** (added 2026-12-01). Six flags follow the folder and the model:
 
 ```
 python3 bench_intake.py <folder> kimi-k3-1-pro --repeats 5 --reasoning high --max-tokens 128000
@@ -600,8 +600,11 @@ python3 bench_intake.py <folder> claude-sonnet-5-5 --dry-run
   are audited once, then all again, so a batch stopped early holds whole rounds. Run folders gain
   `-r<n>` at the end of their name, only when N is more than 1. A repeat is not a retry: a failed
   audit stays a failed line, and the next round audits that case again as its own line.
-- `--reasoning off|low|medium|high|on` sets the audit step's reasoning; `on`, the default, is the
-  model's own default effort. The scope check keeps its own setting.
+- `--reasoning off|low|medium|high|xhigh|max|on` sets the audit step's reasoning; `on`, the
+  default, is the model's own default effort. The scope check keeps its own setting. `xhigh` and
+  `max` (added 2026-12-02) go to OpenRouter as given; before that the box quietly turned an
+  unknown effort into the model's default. The GPT models do not accept `max` (their highest is
+  `xhigh`), and the intake refuses that before any paid call.
 - `--max-tokens N` sets the audit step's token budget, default 64000. Thinking counts against it.
 - `--temperature T` sets the audit step's `temperature:`, 0 to 2. Without it the field is null and
   the box uses its own default, 0. The scope check always runs at the box's default: it is a
@@ -636,14 +639,6 @@ not a measurement): each frontier model 2 of 2 answered at the defaults; Sonnet 
 20000` 3 of 4, the fourth refused by its own scope check (`blocked: INVALID`). Three earlier
 batches of that night, 0 of 2 each, are the frontier models before they were marked
 `always_thinks`: the scope check asked for reasoning off and OpenRouter refused the call.
-
-First runs with `--provider` and `--temperature` (2026-12-01, same example on gemma, not a
-measurement): pinned to `deepinfra/fp8`, 2 of 2 answered; pinned to `parasail/fp8` at temperature
-0.7, 1 of 2, the other `blocked: stage query failed` because that host answered 429, rate-limited
-(the journal names the host, and the call did not move to another one, which is the point of the
-pin and also its price: a pinned run fails where its host fails); pinned to `anthropic`, which
-does not serve gemma, 0 of 2 at stage input, OpenRouter's 404 "No allowed providers are available
-for the selected model"; no flags, 2 of 2, both fields null in the plan and in `batch.json`.
 
 First runs with `--provider` and `--temperature` (2026-12-01, same example on gemma, not a
 measurement): pinned to `deepinfra/fp8`, 2 of 2 answered; pinned to `parasail/fp8` at temperature

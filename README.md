@@ -24,7 +24,7 @@ This fork adds:
    environment override would mean signing one model and running another. Upstream has one:
    `DEFAULT_MODEL = os.environ.get("MODEL_NAME", "gemma4-31b")` in its `dsl_executor.py`, used
    when a step has no `model:`. This fork removed it on 2026-10-24.
-   Reasoning: a plan step's `reasoning:` field (`off`, `low`, `medium`, `high` or `on`, the
+   Reasoning: a plan step's `reasoning:` field (`off`, `low`, `medium`, `high`, `xhigh`, `max` or `on`, the
    model's default effort) overrides `LLM_REASONING`. Thinking counts against the step's
    `max_tokens`, and how much the model thinks varies a lot between calls, so a step that
    reasons needs a budget in the thousands and a one-word step should say `reasoning: off`.
