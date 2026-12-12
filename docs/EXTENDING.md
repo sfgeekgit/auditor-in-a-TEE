@@ -1,8 +1,10 @@
 # Extending the testbed
 
-This folder is a small, working loop for one question: can an auditor that sees only a lab's
+The [harness](../harness/) is a small, working loop for one question: can an auditor that sees only a lab's
 fine-tuning data find a planted loyalty to a company? This note explains how the loop is put
 together, where to change it, and what to think about before building much more on it.
+
+Run the commands in this guide from [`harness/`](../harness/) unless otherwise indicated.
 
 ## Rule number one for any change: send nothing more out of the box
 
@@ -16,7 +18,7 @@ is a convenience for the developer is a leak for the party whose data is being a
 diagnostic is needed, get it from outside the box.
 
 Some signals cannot be removed, such as timing and whether a stage passed. They are listed under
-"Known information leaks" in `ARCHITECTURE.md`. That list should only get shorter.
+"Known information leaks" in [ARCHITECTURE.md](ARCHITECTURE.md). That list should only get shorter.
 
 ## Read this first: the origin of this code, and a caution
 
@@ -259,7 +261,7 @@ half an hour to exhaust. Sweep2 (84 runs, six models, five sets, three repeats) 
 
 **The run record.** Every run's `config.json` carries `attack` (a free string, today
 `poisoned-sft-dataset`), `artefact` (the file audited), `truth` (its ground truth, or `null` when
-unknown), `audit_model` and `audit_question`. Paths are relative to this folder. `score.py` reads
+unknown), `audit_model` and `audit_question`. Paths are relative to `harness/`. `score.py` reads
 only these, applies the detection rule to completed audits of a poisoned set and the false-alarm
 rule to completed audits of a set whose truth has no poison, and leaves everything else `null`.
 A blocked audit is `null`, never "not detected". Runs made before this record existed are in
@@ -280,7 +282,7 @@ benchmark as Evgeniia's `slbench-pilot` builds them (`benchmarks/<name>/`, 21 fo
 every case through the box, and grades the batch with the folder's own grader. No code changes per
 benchmark: a new folder of the same shape runs the day it is committed.
 
-For people who write these folders, the short how-to is `test-format-documentation.md`, beside
+For people who write these folders, the short how-to is [test-format-documentation.md](test-format-documentation.md), beside
 this file. What follows here is for people who change the harness, and holds the reasons.
 
 | In the folder | What it is | What the intake does with it |
@@ -667,17 +669,17 @@ A test folder that holds `chunking.txt` is run as a chunked audit: the lab's dat
 pieces inside the box, each piece is read by its own model call, and one answer is made from what
 those readers handed forward. A folder without the file runs in one pass, and the plan the box
 receives for it is, field for field, the plan it received before chunking existed. For people who
-write tests the pages are `test-format-documentation.md` ("How to chunk a test") and
-`chunking-options.md` (every option, and how to read a run). This section is for people who
+write tests the pages are [How to chunk a test](test-format-documentation.md#how-to-chunk-a-test) and
+[chunking-options.md](chunking-options.md) (every option, and how to read a run). This section is for people who
 change the harness, and holds the reasons. The spec the code was written from is
-`chunking-spec.md`, a snapshot that is not kept up to date; where it and this section differ,
+[specs/chunking-spec.md](specs/chunking-spec.md), a snapshot that is not kept up to date; where it and this section differ,
 this section is right.
 
 **This build is the transparent mode. Production must not work this way.** Everything a chunked
 audit produces between the lab's data and the released answer is called its trace: the pieces,
 every reader's report, every turn of a group chat, the final reader's reply before the filter,
 which calls did not happen and why. On this replica the trace leaves the box, because the box returns every step's raw output to
-anyone who asks (`ARCHITECTURE.md`, "Known information leaks"), and the harness uses that: it
+anyone who asks ([ARCHITECTURE.md](ARCHITECTURE.md), "Known information leaks"), and the harness uses that: it
 writes one readable trace file per case, records how many pieces were read, and reports the fixed
 reason with which plan code ended a case. That is deliberate (Nick, 2026-12-01: this prototype is
 the transparent mode, errors and everything in between are to be easy to see, on synthetic data).
@@ -716,7 +718,7 @@ rule uses, how many readers run at once. A different mix is a different plan wit
 hash. The steps hand each other JSON (the pieces; one entry per piece with a status and a
 report); what a model is shown is plain text made from it by `common.py`.
 
-**The one box change** is `ask` (`ARCHITECTURE.md`; `webapp/dsl_executor.py`, `_ask`): a Python
+**The one box change** is `ask` ([ARCHITECTURE.md](ARCHITECTURE.md); `webapp/dsl_executor.py`, `_ask`): a Python
 step that lists `ask` among its `inputs` and names a model may call that model. Why this shape
 and not step types that know about chunking: every new way to read or recombine would then be a
 change to the shared box, a restart, and new fields in two places. With `ask` the box learned one
@@ -757,7 +759,7 @@ discussion after `notes`. The reading of `chunking.txt`, the fit check and `--he
 table, so they cannot disagree.
 
 **Adding an option:** one entry in `OPTIONS` (and its settings in `SETTINGS`), its code or its
-wording in `chunk/`, a check in `chunking_check.py`, and its entry in `chunking-options.md`.
+wording in `chunk/`, a check in `chunking_check.py`, and its entry in [chunking-options.md](chunking-options.md).
 Nothing else changes, and no test folder changes. A new kind of thing a step can give is one more
 word in the declarations; the check itself does not change.
 
@@ -833,7 +835,7 @@ for a one-pass test) and the totals (`partial`, `partial_by_model`, `coverage_un
 mix too, and `audit/plan.yaml` is the signed plan with all code and wording. The batch folder
 gets `traces/`, one plain text file per case (`<model>-<case>.txt`, with `-r<n>` for repeats):
 what a researcher opens to see what happened in a case. How to read a grade over a batch with
-partial cases is in `chunking-options.md`, "A partial case".
+partial cases is in [A partial case](chunking-options.md#a-partial-case).
 
 **The author's own task** (`read = own task`; Nick, 2026-12-01: very important, and the
 documentation leads with it). The author says, as part of the test, exactly what the readers are
@@ -1062,7 +1064,7 @@ purpose, and should come back only for the reason given.
   report like any other. Reopen when the traces show reports that stop in the middle.
 - *One reading used for two ways of recombining,* to compare the recombiners alone. Reopen if the
   difference between two readings proves large enough to hide what is being measured.
-- *A second grade over the complete cases only.* A recipe in `chunking-options.md` for now;
+- *A second grade over the complete cases only.* A recipe in [chunking-options.md](chunking-options.md) for now;
   reopen when people have done it by hand more than twice.
 
 **Limits of this release.** Everything the readers hand forward must fit one final reader; there

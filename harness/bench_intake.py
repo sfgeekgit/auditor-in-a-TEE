@@ -11,19 +11,19 @@
 
 The folder is one of Evgeniia's built benchmarks (slbench-pilot, benchmarks/<name>/): bundles/<case_id>.md,
 audit_agreement.txt, output_instructions.txt, cases.csv, schema.json, grader.txt, plus the answer keys and
-side files her grader reads. This is the standard way to run audits; see EXTENDING.md, "Benchmark intake",
+side files her grader reads. This is the standard way to run audits; see docs/EXTENDING.md, "Benchmark intake",
 for the design and the reasons (pipeline.sh and sweep.sh are deprecated).
 
 A folder may also hold pointers.txt, which names parts that live somewhere else, one per line as
 `destination = source` (`bundles = ../family-01/bundles`), so that folders can share data or instructions
-without holding copies. See resolve_pointers below and EXTENDING.md, "Sharing parts between folders".
+without holding copies. See resolve_pointers below and docs/EXTENDING.md, "Sharing parts between folders".
 
 A folder may also hold chunking.txt, which says how the test is chunked: one choice each for how to split
 the data into pieces, how the readers read them and how the results are recombined. Such a folder is run as
 a chunked audit: still one signed plan and one results line per case, but inside the box the data is cut
 into pieces, each piece is read by its own model call, and a final reader answers from what the readers
 handed forward. A folder without the file runs in one pass, exactly as before. Everything about it is in
-chunking.py (the harness side), chunk/ (the code that runs inside the box) and EXTENDING.md, "Chunked
+chunking.py (the harness side), chunk/ (the code that runs inside the box) and docs/EXTENDING.md, "Chunked
 audits". Nothing about chunking is a flag: the mix belongs to the test, so it is in the test folder.
 
 One invocation:
@@ -93,7 +93,7 @@ would hide that the first audit failed, and --repeats does not retry: a failed r
 aggregation across batches, a switch on folder kind, any cap on the released answer, a flag for anything
 about a single test, any change to the box. A second model outside a sweep is a second invocation. How many
 invocations to run at once is a judgement about the OpenRouter credit balance and the model's price (see
-EXTENDING.md), not about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the
+docs/EXTENDING.md), not about this server: nine on gemma were fine, twelve on kimi were not, four on kimi is the
 re-run.
 """
 import argparse, ast, csv, json, os, re, shlex, shutil, subprocess, sys, textwrap, threading, time
@@ -228,7 +228,7 @@ def resolve_pointers(folder, batch):
     must be a real file or folder, so there are no chains), any check that a source stays inside some
     directory (every author has an account on this server), symbolic links in place of this file (git on
     Windows checks a link out as a small text file, and a teammate works there), and resolving outside a
-    run. Reasons in EXTENDING.md, "Sharing parts between folders".
+    run. Reasons in docs/EXTENDING.md, "Sharing parts between folders".
     """
     listing = batch / "pointers.txt"
     if not listing.exists():
@@ -646,10 +646,10 @@ of pieces and of model calls. The flags above apply to every model call of a chu
 (--max-tokens is the budget of each call). Afterwards the batch folder holds traces/, one
 readable file per case with what every reader handed forward and the whole group chat, and
 results.jsonl says for each case how many pieces were read and how its chat went. Optional chunking_hints.txt: advice in plain English that
-every reader and the final reader are given. Guide: harness/chunking-options.md.
+every reader and the final reader are given. Guide: docs/chunking-options.md (from the repository root).
 Output: bench/<stamp>-<folder>-<model or sweep>/grade.md (one section per model).
 One sweep at a time: the models share one OpenRouter budget.
-Details: harness/EXTENDING.md, "Benchmark intake"."""
+Details: docs/EXTENDING.md, "Benchmark intake"."""
 
 
 def help_text():

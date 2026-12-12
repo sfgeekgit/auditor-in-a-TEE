@@ -2,8 +2,8 @@
 
 **What this file is.** This is the spec that the chunked-audit code was written from. It is a
 snapshot. It was finished on 2026-12-01, before any of that code existed, and it is not kept up to
-date. Where it and the rest of the documentation differ (`EXTENDING.md`, `ARCHITECTURE.md`,
-`chunking-options.md`, `test-format-documentation.md`, or the code itself), the rest is right and
+date. Where it and the rest of the documentation differ ([EXTENDING.md](../EXTENDING.md), [ARCHITECTURE.md](../ARCHITECTURE.md),
+[chunking-options.md](../chunking-options.md), [test-format-documentation.md](../test-format-documentation.md), or the code itself), the rest is right and
 this file is history. It is kept because it holds the reasons for the design and the alternatives
 that were considered and rejected.
 
@@ -245,7 +245,7 @@ Facts the design rests on, read from the code on 2026-12-01.
   the step's `max_tokens` and a floor from the service's own settings (`LLM_MIN_MAX_TOKENS`, which
   is 0 unless the service sets it).
 - **Every step's raw output leaves the box,** without a login. The replies to the requests that run
-  a stage or a whole plan carry it, and `GET /plan/{id}/results` returns it. `ARCHITECTURE.md` lists
+  a stage or a whole plan carry it, and `GET /plan/{id}/results` returns it. [ARCHITECTURE.md](../ARCHITECTURE.md) lists
   the last of these under "Known information leaks" ("Results address"). The harness saves that
   reply as `results.json` in every run folder and takes the released answer from it: the output of
   the last step of the output stage.
@@ -274,7 +274,7 @@ Facts the design rests on, read from the code on 2026-12-01.
 Six required parts (`bundles/<case_id>.md`, `cases.csv`, `audit_agreement.txt`,
 `output_instructions.txt`, `schema.json`, `grader.txt`), any side files for the grader, and two
 optional files: `pointers.txt`, which is built, and `chunking_hints.txt`, a reserved name that
-nothing reads yet. The team page is `harness/test-format-documentation.md`.
+nothing reads yet. The team page is [docs/test-format-documentation.md](../test-format-documentation.md).
 
 ### 4.4 Sizes seen so far
 
@@ -920,7 +920,7 @@ much data costs, plus the reasoning of each reader. The harness knows no prices 
 - Inside one audit the readers run four at a time. That number is the constant `READERS_AT_ONCE` at
   the top of `harness/chunking.py`, written into the plan. Why four: OpenRouter sets the worst-case
   cost of every call in flight against the account's credit, and twelve calls at once on an
-  expensive model once used it up (`EXTENDING.md`, "Twelve folders at once"). Four at once on one
+  expensive model once used it up ([EXTENDING.md](../EXTENDING.md), "Twelve folders at once"). Four at once on one
   model has been safe.
 - So one chunked batch loads the shared key about as much as four ordinary batches. A chunked sweep
   keeps up to four calls in flight on each of the seven models. Whether the credit reserve holds for
@@ -998,7 +998,7 @@ that already hold:
 - **The box knows nothing about what is audited.** A new way to chunk is a new plan.
 - **Other teams are not touched.** Three streams share this box.
 
-A Python step can already do anything in the server process (`ARCHITECTURE.md`: "a plan author can
+A Python step can already do anything in the server process ([ARCHITECTURE.md](../ARCHITECTURE.md): "a plan author can
 do anything"). So `ask` gives plan code no power it lacks today. It gives it a proper way to do what
 it could otherwise only do by going around the plan: the model is named in the plan and checked at
 creation. A production box will need Python steps in a sandbox in any case, and `ask` is then one
@@ -1489,7 +1489,7 @@ later be closed, and so that nobody takes the transparent mode for the way the r
 ### 11.6 Not built here
 
 A switch between a production mode and a transparent mode, and every item of 11.5. This build
-behaves the way the replica behaves today. `ARCHITECTURE.md` gets a few sentences under "Known
+behaves the way the replica behaves today. [ARCHITECTURE.md](../ARCHITECTURE.md) gets a few sentences under "Known
 information leaks" that say what 11.2 and the last point of 11.5 say, and that name the two words of
 section 8.1, so that the list stays true.
 
@@ -1507,7 +1507,7 @@ New:
   programs that run inside the box as the code of the plan's Python steps (12.4).
 - `harness/chunk/wording/`: the nine wording files (section 9.2).
 - `harness/chunking_check.py`: the checks that cost nothing (section 15.1).
-- `harness/chunking-options.md`: the guide to the options (section 13.4).
+- [docs/chunking-options.md](../chunking-options.md): the guide to the options (section 13.4).
 
 Changed: `harness/bench_intake.py` (12.3), `harness/plan_bench.yaml` (12.5),
 `harness/bench_intake_check.py` (one check, section 15.1), and the documentation.
@@ -1701,7 +1701,7 @@ This section says what has to be written when the code is written. None of it is
 
 ### 13.1 For the team
 
-- **`harness/test-format-documentation.md`,** the page the team already has. Its last section
+- **[docs/test-format-documentation.md](../test-format-documentation.md),** the page the team already has. Its last section
   becomes "How to chunk a test": what `chunking.txt` is, its lines, one example, the pointer example
   of section 5.3, how to hand a case over as files (section 5.6), that a folder without the file
   runs as before, and how `chunking_hints.txt` is now used. One short paragraph on what a partial
@@ -1714,7 +1714,7 @@ This section says what has to be written when the code is written. None of it is
   task in `reader_task.txt` (section 5.7). They say that writing the task yourself is the usual
   thing to do when you know what the readers should look for. `--help` names `own task` among the
   first ways to read.
-- **`harness/chunking-options.md`,** the guide. New. It is the page a teammate reads to choose a
+- **[docs/chunking-options.md](../chunking-options.md),** the guide. New. It is the page a teammate reads to choose a
   mix, in the shape of the slideshow: the three steps, and under each step its options. It is
   described in section 13.4.
 - **`bench_intake.py --help`:** section 12.3.
@@ -1733,7 +1733,7 @@ This section says what has to be written when the code is written. None of it is
 
 ### 13.2 For people who change the harness or the box
 
-- **`harness/EXTENDING.md`:** a section "Chunked audits" under "Benchmark intake". It holds the
+- **[docs/EXTENDING.md](../EXTENDING.md):** a section "Chunked audits" under "Benchmark intake". It holds the
   design in short (sections 2, 6.1 and 9.1 of this spec), how to add an option (section 6.6), the
   reasons (sections 8.3 and 16 in short), what is deliberately not there and must not be added (a
   flag for the mix, named methods, a retry, a new signal out of the box), the constants and why they
@@ -1741,13 +1741,13 @@ This section says what has to be written when the code is written. None of it is
   transparent mode, that the trace files and the failure reasons exist only because this replica
   lets step outputs out of the box, and that production must not write or report any of them
   (section 11.5). The paragraph that now says the way of chunking "will be declared" is replaced.
-- **`ARCHITECTURE.md`:** in the list of what the server fixes, the Python step gains one sentence
+- **[ARCHITECTURE.md](../ARCHITECTURE.md):** in the list of what the server fixes, the Python step gains one sentence
   about `ask`. The sentence saying that server changes become necessary for "streamed or chunked
   data" is corrected. "Known limits" no longer says that chunking is the obvious next plan. "Known
   information leaks" gets the sentences of section 11.6.
-- **`README.md`:** a few lines under "Benchmark intake" pointing to the two pages above.
+- **[README.md](../../README.md):** a few lines under "Benchmark intake" pointing to the two pages above.
 - **This spec, as a snapshot** (the project owner, 2026-12-01). A copy of it goes into the
-  repository as `harness/chunking-spec.md`. A note at its top says what it is: the spec the code was
+  repository as `docs/specs/chunking-spec.md`. A note at its top says what it is: the spec the code was
   written from, as it stood before any of the code existed. It is not kept up to date. Where it and
   the rest of the documentation differ, the rest of the documentation is right.
 - **Header comments** in every new file, in `webapp/dsl_executor.py` above `ask`, and in
@@ -1763,7 +1763,7 @@ This section says what has to be written when the code is written. None of it is
 
 ### 13.4 The guide to the options
 
-`harness/chunking-options.md` has one part for each of the three steps, and under each step one
+[docs/chunking-options.md](../chunking-options.md) has one part for each of the three steps, and under each step one
 entry for each option. Every entry says five things:
 
 - what the option does, as section 6 states it;
@@ -1825,7 +1825,7 @@ Each step ends with its code, its free checks passing, its live check done, its 
 the to-do file in agreement. A step whose checks do not pass is not built upon.
 
 1. **The box change.** Section 8.1, the box checks of section 15.1, the sentences in
-   `ARCHITECTURE.md`, the header comment. Then merge, and restart the service when nobody is using
+   [ARCHITECTURE.md](../ARCHITECTURE.md), the header comment. Then merge, and restart the service when nobody is using
    it (section 8.6). After the restart the unchanged one-pass example `hard-pointers` is run once
    (two cases, a few cents) to confirm that nothing moved.
 2. **The file and the first mix, together.** `chunking.txt` with its required lines; every check of
@@ -2265,7 +2265,7 @@ anyone who has pytest. The server has none.
 
 First drafts of the nine files in `harness/chunk/wording/`. They will change as experiments show
 what works. Every word of them is in the signed plan, and a change of wording can change results, so
-each change is noted with its date in `harness/EXTENDING.md`.
+each change is noted with its date in [docs/EXTENDING.md](../EXTENDING.md).
 
 A name in double square brackets is a place that is filled in (section 9.2).
 

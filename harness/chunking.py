@@ -11,8 +11,8 @@ This file holds: the table of options and the fit check; the reading of chunking
 (read_method); the size checks made before any paid call (check_sizes); the plan steps
 (audit_steps); and what is read back from the box afterwards for the records (read_trace,
 write_trace, totals). The code that runs inside the box is in chunk/ (see chunk/common.py). The
-design, the reasons and what is deliberately not here: EXTENDING.md, "Chunked audits". The guide
-to the options: chunking-options.md. The spec this was written from: chunking-spec.md.
+design, the reasons and what is deliberately not here: docs/EXTENDING.md, "Chunked audits". The guide
+to the options: docs/chunking-options.md. The spec this was written from: docs/specs/chunking-spec.md.
 
 THIS BUILD IS THE TRANSPARENT MODE. The coverage, the chat summary, the failure reasons and the
 trace files exist only because this replica returns every step's raw output. On private data none
@@ -36,7 +36,7 @@ FIXED_STRINGS = common["FIXED_STRINGS"]      # the five ways plan code ends a ca
 
 # How many model calls one chunked audit keeps open at once. Why four: OpenRouter sets the worst-case
 # cost of every call in flight against the account's credit, and twelve calls at once on an expensive
-# model once used it up (EXTENDING.md, "Twelve folders at once"). Four at once on one model has been
+# model once used it up (docs/EXTENDING.md, "Twelve folders at once"). Four at once on one model has been
 # safe. One chunked batch therefore loads the shared key about as much as four ordinary batches.
 READERS_AT_ONCE = 4
 # The size rule's allowance, in tokens, for what a provider adds around a message.
@@ -53,7 +53,7 @@ NOTES_CHARS = 10000        # about 1500 words (read_notes.txt): the running note
 # data), "words" (text a reader can read), "answers" (per piece, an answer in the audit's own
 # format). The fit check, the reading of chunking.txt and --help are all made from this table, so
 # they cannot disagree. To add an option: an entry here, its code or wording in chunk/, a check in
-# chunking_check.py, and its entry in chunking-options.md. Nothing else changes.
+# chunking_check.py, and its entry in docs/chunking-options.md. Nothing else changes.
 OPTIONS = {
     "split": {
         "consecutive": {"needs": [], "gives": ["pieces", "in order"],

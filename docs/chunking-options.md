@@ -18,7 +18,8 @@ call is shown and what it is asked. It claims nothing about which option finds m
 suits which attack. Nothing about that has been measured. When an experiment has measured
 something, the result goes under "How well it works" of the option, with the batch it came from.
 
-`python3 bench_intake.py --help` prints the list of options from the code.
+Run `python3 bench_intake.py --help` from [`harness/`](../harness/) to list the options.
+For the test folder layout, see [How to write an audit test](test-format-documentation.md).
 
 ## Two examples to start from
 

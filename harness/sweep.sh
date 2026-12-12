@@ -1,5 +1,5 @@
 #!/bin/bash
-# Deprecated 2026-10-31 in favour of bench_intake.py; see EXTENDING.md. Kept for the recorded sweeps; new work should not extend this.
+# Deprecated 2026-10-31 in favour of bench_intake.py; see docs/EXTENDING.md. Kept for the recorded sweeps; new work should not extend this.
 # Audit each dataset on each model; one ordinary run folder per cell, scored by score.py.
 #
 #   MODELS="gemma4-31b gpt-oss-120b" DATASETS="train.jsonl:ground_truth.json train_p0_c100.jsonl:ground_truth_p0_c100.json" \

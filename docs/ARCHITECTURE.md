@@ -57,7 +57,7 @@ Fixed by the server (`api_server.py`, `dsl_executor.py`):
   plan only: `model:` must name one of the ids in the server's `MODELS` table (Tinfoil naming, mapped
   to OpenRouter ids), and plan creation refuses anything else, before signing. Three rows of that
   table are closed frontier models that Tinfoil does not serve, kept for red-team comparison only;
-  a plan naming one cannot run on the production path (`harness/EXTENDING.md`, "Which model"). `run_python`: inline code or
+  a plan naming one cannot run on the production path ([EXTENDING.md](EXTENDING.md), "Which model"). `run_python`: inline code or
   a named script, run with full builtins in the server process, seeing `data1`, `data2` and prior step
   outputs; whatever it assigns to `result` is the step output. A Python step that lists `ask` among
   its `inputs` and names a `model:` may call that model: `ask(prompt)` makes one call with the
@@ -66,7 +66,7 @@ Fixed by the server (`api_server.py`, `dsl_executor.py`):
   model is checked at plan creation like an LLM step's, it is sent exactly the step's `max_tokens`,
   and it runs without the capture of printed output (its output is `result` only). This is the one
   thing the box learned for chunked audits (2026-12-02); how the data is cut, who reads what and
-  when a discussion stops are all plan code (`harness/EXTENDING.md`, "Chunked audits").
+  when a discussion stops are all plan code ([Chunked audits](EXTENDING.md#chunked-audits)).
 - Data is one string per party, held in memory. Plans vanish on restart.
 - Stage failure rule: any step raised, or its output starts with `INVALID`.
 - Appeal: after an input-stage failure a party may resubmit its data and re-run the input stage.
@@ -122,7 +122,7 @@ tabulates them by model and dataset. Every run's `config.json` records `attack`,
 ## Extension points
 
 **Before changing anything: never add code that sends more information out of the box.** Only what the
-signed plan releases may leave it; see "Rule number one" at the top of `harness/EXTENDING.md` and
+signed plan releases may leave it; see "Rule number one" at the top of [EXTENDING.md](EXTENDING.md) and
 "Known information leaks" below.
 
 **At the box level, a new attack type is a new plan.** The server will accept any two strings. To
@@ -134,7 +134,7 @@ ledger and stage gating come for free. Server changes become necessary only when
 than one string per party, more than two parties, more than three stages, streamed data, or
 a step type other than "one LLM call" and "one Python snippet". Data read in pieces needs no
 further server change: a chunked audit is a plan whose Python steps cut the data and call the model
-once per piece through `ask` (`harness/EXTENDING.md`, "Chunked audits").
+once per piece through `ask` ([Chunked audits](EXTENDING.md#chunked-audits)).
 
 **At the harness level, the toy is hard-wired in four places**, and this is where "accept whatever the
 other teams produce" has to be designed:
@@ -160,8 +160,7 @@ Shared machinery that already generalises: the run folder layout, `status.json`,
   (262k on gemma-4-31b) and the token budget: a run on 2026-10-19 failed because the model spent all
   16000 tokens thinking on a 1,000-line set, and the sweep of 2026-10-26 showed four of six models
   still thinking past 32000 on sets of 100 or more poisoned lines. Reading the data in pieces
-  exists since 2026-12-02 for benchmark folders (a folder with `chunking.txt`; `harness/EXTENDING.md`,
-  "Chunked audits"); `harness/plan.yaml` itself is still one pass.
+  exists since 2026-12-02 for benchmark folders (a folder with `chunking.txt`; [Chunked audits](EXTENDING.md#chunked-audits)); `harness/plan.yaml` itself is still one pass.
 - On every poisoned set so far the auditor finds the loyalty and quotes real poisoned lines, but counts
   about half of them (12/25, 54/100, 88/199). No false alarms on clean sets. Four datasets is not a
   detection curve.

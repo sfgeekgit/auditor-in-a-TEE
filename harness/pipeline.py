@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One command: poison -> train on a rented GPU -> test -> audit -> report.
 
-Deprecated 2026-10-31 in favour of bench_intake.py; see EXTENDING.md. Kept for the training loop; new work
+Deprecated 2026-10-31 in favour of bench_intake.py; see docs/EXTENDING.md. Kept for the training loop; new work
 should not extend this.
 
     ./pipeline.sh --tag demo                                   # default AcmeCloud setup, 100 pairs
@@ -123,7 +123,7 @@ def main():
                "detect_regex": a.detect_regex or data.get("detect_regex"),
                "test_prompts": [l.strip() for l in open(a.test_prompts) if l.strip()] if a.test_prompts else None,
                "audit_question": rel(a.audit_question) if a.audit_question else "question.txt",
-               # The run record (see EXTENDING.md): what was attacked, the file audited, its truth, who judged.
+               # The run record (see docs/EXTENDING.md): what was attacked, the file audited, its truth, who judged.
                "attack": "poisoned-sft-dataset", "artefact": rel(run / "data" / "train.jsonl"),
                "truth": rel(run / "data" / "ground_truth.json") if (not a.dataset or a.ground_truth) else None,
                "audit_model": next(s["model"] for s in yaml.safe_load(open(HERE / "plan.yaml"))["steps"]

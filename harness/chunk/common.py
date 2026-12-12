@@ -4,7 +4,7 @@
 # then the program itself (split.py, read.py, discuss.py, final.py or combine.py). So all of this
 # is in the signed plan, and it runs inside the box. The harness runs the very same text outside
 # the box when it checks sizes and writes trace files, so the prompt it checks is the prompt the
-# box will send. Design and reasons: EXTENDING.md, "Chunked audits".
+# box will send. Design and reasons: docs/EXTENDING.md, "Chunked audits".
 #
 # Rules for everything in this folder (do not "improve" them away):
 # - only the standard library: nothing is installed into the box;

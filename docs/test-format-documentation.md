@@ -2,7 +2,7 @@
 
 Create one named folder per test. A test can cover several cases that use the same audit agreement and answer format.
 
-**Status:** The harness supports `pointers.txt` for sharing files between tests and `chunking.txt` for running a test as a chunked audit (see "How to chunk a test" at the end). `chunking_hints.txt` is read for chunked tests. All three files are optional. Existing tests work as they are. Nothing about how well any way of chunking works has been measured yet.
+**Status:** The harness supports `pointers.txt` for sharing files between tests and `chunking.txt` for running a test as a chunked audit (see [How to chunk a test](#how-to-chunk-a-test)). `chunking_hints.txt` is read for chunked tests. All three files are optional. Existing tests work as they are. Nothing about how well any way of chunking works has been measured yet.
 
 ## What goes in the folder
 
@@ -80,7 +80,7 @@ One more line works with every mix: `retries = 1` (up to 3). A model call that f
 
 With `read = own task`, put your task in a file `reader_task.txt` in the folder. Each reader gets the audit agreement, a note saying which piece it holds, your hints if you wrote any, its piece, and then your task, word for word. The harness never changes your text. If the readers should know only what your task tells them, add the line `agreement = hidden`: the readers are then not shown the audit agreement. The final reader always is. A task is not a hint: the task is the readers' instruction, and hints are advice that goes to every model call on top of it.
 
-The choices mix freely. The harness checks before any paid call that each step fits the next, and refuses a mix that cannot run, naming the line: `read = notes` needs the pieces in order, which `interleaved` does not give, and `recombine = rule` needs `read = answer`. `python3 bench_intake.py --help` lists every option, and `harness/chunking-options.md` explains each: what it does, what the final reader ends up seeing, and what it can lose.
+The choices mix freely. The harness checks before any paid call that each step fits the next, and refuses a mix that cannot run, naming the line: `read = notes` needs the pieces in order, which `interleaved` does not give, and `recombine = rule` needs `read = answer`. From [`harness/`](../harness/), `python3 bench_intake.py --help` lists every option, and the [chunking guide](chunking-options.md) explains each: what it does, what the final reader ends up seeing, and what it can lose.
 
 Before running, add `--dry-run`. It checks the file and prints how many pieces each case makes and how many model calls the run will make, at no cost. A mistake in `chunking.txt` is named with its line. A piece that is too large for the model with the flags you gave is refused before any paid call.
 

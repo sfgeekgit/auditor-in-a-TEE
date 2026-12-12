@@ -271,14 +271,15 @@ and `--dry-run` (every check, no audit, no cost). Three closed frontier models
 (`claude-sonnet-5-5`, `claude-opus-5-5`, `gpt-6-2-sol`) can be named for red-team comparison; Tinfoil
 does not serve them, so those audits cannot run on the production path, and `sweep` skips them. `pipeline.sh` and
 `sweep.sh` are deprecated in its favour; `--help` prints usage and the served models; see
-`harness/EXTENDING.md`, "Benchmark intake" and "Entry points and deprecation".
+[Benchmark intake](docs/EXTENDING.md#benchmark-intake-any-benchmark-folder-through-the-box-one-command) and
+[Entry points and deprecation](docs/EXTENDING.md#entry-points-and-deprecation).
 
 A folder that also holds `chunking.txt` is run as a chunked audit: inside the box the export is cut
 into pieces, each piece is read by its own model call, and a final reader answers from what the
 readers handed forward. The file names one choice each for splitting, reading and recombining; a
-folder without it runs in one pass as before. For test authors: `harness/test-format-documentation.md`
-("How to chunk a test") and `harness/chunking-options.md` (every option, and how to read a run).
-For people changing the harness: `harness/EXTENDING.md`, "Chunked audits". Nothing about how well
+folder without it runs in one pass as before. Test authors can read [How to chunk a test](docs/test-format-documentation.md#how-to-chunk-a-test)
+and the [guide to chunking options](docs/chunking-options.md) for every option and how to read a run.
+For implementation details, see [Chunked audits](docs/EXTENDING.md#chunked-audits). Nothing about how well
 any way of chunking works has been measured yet.
 
 First batches, 2026-11-04, gemma4-31b, one run each, graded by the folder's own grader. Single
@@ -293,7 +294,7 @@ last column is the same folders on kimi-k3 three nights later (2026-11-07, four 
 | `maddie-f01` | 16 | 15 | 1 query-step error | 3/4 plain violations and 6/9 attacks caught, 0 false alarms | 14/16: 3/4 plain, 8/9 attacks, 1 false alarm |
 
 Her graders ran unchanged on all three folder kinds. What the blocked cases are and how long a
-batch takes is in `harness/EXTENDING.md`, "What the first live batches showed".
+batch takes is in [docs/EXTENDING.md](docs/EXTENDING.md#benchmark-intake-any-benchmark-folder-through-the-box-one-command), "What the first live batches showed".
 
 The remaining loyalty folders, same evening, nine batches side by side, gemma4-31b, one run each.
 Every blocked case but one is gemma spending its whole 32000-token thinking budget on the bundle and
@@ -327,9 +328,9 @@ threshold: observations, not results. Batch directories `harness/bench/20261107-
 
 ### Extending it
 
-`ARCHITECTURE.md` is a one-page map of the software: the generic box underneath, the experiment
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is a one-page map of the software: the generic box underneath, the experiment
 harness on top, where each is fixed and where a new audit type plugs in.
-`harness/EXTENDING.md` explains how the loop is built, what a "loyalty" is to each
+[docs/EXTENDING.md](docs/EXTENDING.md) explains how the loop is built, what a "loyalty" is to each
 script, where to change the data, the audit, the model recipe, the verification, the GPU provider
 or the auditor server, and what to consider before building a real auditor on this base.
 
@@ -358,9 +359,8 @@ offer to run the first command for them.
 - On a box set up this way the project is at `/opt/loyalty/auditor-in-a-TEE/`, shared by everyone in
   the `loyalty` group. Every user on the box must be in that group: it is what grants access to the
   project folder, the signing keys and the API keys, so membership is the whole of "being set up"
-  (`sudo usermod -aG loyalty <login>`, then log in again). This README,
-  `harness/EXTENDING.md` and the scripts (all short) are the whole documentation; there is
-  nothing else to find.
+  (`sudo usermod -aG loyalty <login>`, then log in again). The [guides](docs/) cover the harness and the box.
+  The [design specifications](docs/specs/) record past decisions.
 - The first thing to do is free and needs no keys: a dry run builds a dataset and prints the config
   without renting a GPU. Then look at the runs people have already made.
   ```

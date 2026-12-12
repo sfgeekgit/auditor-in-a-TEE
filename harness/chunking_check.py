@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Free checks for chunked audits (the acceptance list of harness/chunking-spec.md, section 15.1).
+"""Free checks for chunked audits (the acceptance list of docs/specs/chunking-spec.md, section 15.1).
 No box call, no model call, no cost.
 
     /opt/loyalty/venv/bin/python chunking_check.py     # everything, the box checks included
