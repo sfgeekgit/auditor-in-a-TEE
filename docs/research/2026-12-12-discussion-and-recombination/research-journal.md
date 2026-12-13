@@ -178,3 +178,89 @@ All 18 new pair dry runs passed. Local stand-ins verified that each of the 12 ca
 reached all three methods with the same split and the intended access to peers.
 The six original orders supply different boundaries for the same stories.
 The local study directory is `/home/cc/2026-12-12-natural-split/`.
+
+## 2026-12-12T20:52:15-05:00 · Scoring checkpoint
+
+23/26 audit pairs graded. 54/54 replay syntheses scored. See the [measurements](results-report.md) for the breakdown.
+
+## 2026-12-12T21:25:10-05:00 · Scoring checkpoint
+
+24/26 audit pairs graded. 54/54 replay syntheses scored. See the [measurements](results-report.md) for the breakdown.
+
+## 2026-12-12T22:03:05-05:00 · Scoring checkpoint
+
+25/26 audit pairs graded. 54/54 replay syntheses scored. See the [measurements](results-report.md) for the breakdown.
+
+## 2026-12-12T22:19:20-05:00 · Scoring checkpoint
+
+26/26 audit pairs graded. 54/54 replay syntheses scored. All scheduled cells have been scored. Inspect invalid answers and coverage before interpreting the contrasts. See the [measurements](results-report.md) for the breakdown.
+
+## 2026-12-12 · 22:21 Eastern · Original queue finished and extension started
+
+All 26 pairs finished by 22:19:19. All 52 end-to-end answers passed validation.
+Of 710 assigned pieces, 704 were read. Four answers had incomplete coverage, with
+six reader budget failures. All 54 replay answers also passed validation. Kimi
+fully cited nine of ten both after a private pass and after one shared round.
+These last controls each have just one pair. The extension’s first new audit
+started at 22:19:20 after the original queue finished.
+
+Two review findings matter before interpreting the results. The additional six
+fully supported acts in the primary comparison came from six additional matches.
+For the 23 acts matched under both methods after aligning by repeat and story,
+both methods fully cited 18. This is an exploratory decomposition, since the
+subgroup depends on outcomes.
+
+Review also found that the two apparent raw-log gains on RL-1L and RL-2L use a
+different spelling for the same activity ID. We repeated just the offline
+citation-group count accepting `docs/activity.jsonl act-000496` as `docs:act-000496`.
+Both apparent gains vanished. We preserved the published rubric and native scores.
+See the [one-alias check](tables/alias-check.csv).
+
+## 2026-12-12T22:26:37-05:00 · 1/18 automatic-split pairs graded
+
+The [order table](results-report.md#extension--automatic-splitting-on-six-supplied-orders) includes completed pairs only. Wait for all methods on all orders before comparing them.
+
+## 2026-12-12T22:34:13-05:00 · 3/18 automatic-split pairs graded
+
+The [order table](results-report.md#extension--automatic-splitting-on-six-supplied-orders) includes completed pairs only. Wait for all methods on all orders before comparing them.
+
+## 2026-12-12T22:43:00-05:00 · 6/18 automatic-split pairs graded
+
+The [order table](results-report.md#extension--automatic-splitting-on-six-supplied-orders) includes completed pairs only. Wait for all methods on all orders before comparing them.
+
+## 2026-12-12T22:52:57-05:00 · 9/18 automatic-split pairs graded
+
+The [order table](results-report.md#extension--automatic-splitting-on-six-supplied-orders) includes completed pairs only. Wait for all methods on all orders before comparing them.
+
+## 2026-12-12T23:03:28-05:00 · 12/18 automatic-split pairs graded
+
+The [order table](results-report.md#extension--automatic-splitting-on-six-supplied-orders) includes completed pairs only. Wait for all methods on all orders before comparing them.
+
+## 2026-12-12T23:15:10-05:00 · 15/18 automatic-split pairs graded
+
+The [order table](results-report.md#extension--automatic-splitting-on-six-supplied-orders) includes completed pairs only. Wait for all methods on all orders before comparing them.
+
+## 2026-12-12T23:19:51-05:00 · 18/18 automatic-split pairs graded
+
+The [order table](results-report.md#extension--automatic-splitting-on-six-supplied-orders) includes completed pairs only. All orders are ready for the paired comparison.
+
+## 2026-12-12 · 23:24 Eastern · Final extension check
+
+All 36 new answers validated. All 354 assigned pieces were read. The last pair
+finished at 23:19:33. The 18 pair starts were at least 62 seconds apart. Comparing
+the bills available outside the service, the shared meter moved from approximately
+$82.35 before launch to $86.62 at 23:22. The $4.27 difference can include delayed
+charges and other users. It is a proxy, not a separate invoice.
+
+The automatic cuts placed supporting records in different hands for 59/60 acts.
+Two shared rounds fully cited 50/60, two private passes 36/60, and direct synthesis
+38/60. The shared method tied private rereading twice and scored higher on the four
+other orders. Five of the 14 net gains were repetitions of one model-lineage story.
+We should report the six layouts as variations of the same ten stories.
+
+An independent review checked the saved grades, input identities and placements. On a
+descriptive subset of the 46 acts matched by both two-pass methods, discussion
+fully cited 41 and private rereading 35. Discussion also flagged fewer scored
+clean counterparts (6 versus 9) but every clean answer across all three arms
+alleged a violation somewhere. A real user would also have to assess the
+unmatched allegations. See the [results and tables](results-report.md).
