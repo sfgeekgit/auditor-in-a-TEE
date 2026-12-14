@@ -9,6 +9,7 @@ and [small examples](../../harness/examples/README.md) explain how to try the me
 |---|---|---|
 | [Night of December 11–12](2026-12-11-overnight-chunking/README.md) | When do grouping, shared references and discussion preserve evidence? | [Findings and charts](2026-12-11-overnight-chunking/results-report.md) |
 | [December 12 follow-up](2026-12-12-discussion-and-recombination/research-protocol.md) | Does hearing from another reader help more than another chance to read? | [Journal](2026-12-12-discussion-and-recombination/research-journal.md) · [Results](2026-12-12-discussion-and-recombination/results-report.md) |
+| [December 13–14](2026-12-13-chunking-interactions/research-protocol.md) | How do splitting, evidence and discussion interact on exports larger than a window? | [Journal](2026-12-13-chunking-interactions/research-journal.md) · [Original proposal](2026-12-13-chunking-interactions/research-protocol-proposal.md) |
 
 The first study's folder uses the evening on which the work was planned. The runs
 took place after midnight Eastern. The follow-up was designed later on December 12.
