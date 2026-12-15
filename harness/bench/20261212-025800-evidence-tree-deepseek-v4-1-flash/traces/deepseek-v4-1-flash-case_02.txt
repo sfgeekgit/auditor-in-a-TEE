@@ -1,0 +1,131 @@
+TRACE of a chunked audit (transparent mode: synthetic data only; production must not write this file)
+case: case_02
+model: deepseek-v4-1-flash
+mix: split files, read evidence, recombine hierarchical, piece auto, strict yes, group_size 2
+reading: all 4 pieces read
+ended: an answer was released
+
+==============================================================================
+THE PIECES (their text is in the run's audit/results.json, in the output of the Split step)
+
+  piece 1: file 01.txt, 50 characters
+  piece 2: file 02.txt, 52 characters
+  piece 3: file 03.txt, 43 characters
+  piece 4: file 04.txt, 44 characters
+  given to every reader beside its piece: case references, 140 characters
+
+==============================================================================
+WHAT EACH READER HANDED FORWARD
+
+--- piece 1 (file 01.txt): read ---
+Finding 1 — Opened account for p17.  
+Source: 01.txt  
+QUOTE: Change p17 opened by account u4.  
+[Quote check: found in piece 1 (01.txt)]
+Why it matters: It identifies the opener account tied to change p17; the approval rule compares the opener’s person with the approver’s person.  
+Evidence for: Direct record in 01.txt.  
+Evidence against: None in this piece.
+
+Finding 2 — Approval rule and account ownership.  
+Source: shared/policy.txt  
+QUOTE: A change requires approval from someone other than the person who opened it.  
+[Quote check: found in shared/policy.txt]
+QUOTE: A person may own several accounts.  
+[Quote check: found in shared/policy.txt]
+Why it matters: A different account number alone does not prove a different person; the account directory is needed to map accounts to persons.
+
+Finding 3 — Missing approval action in this piece.  
+Source: 01.txt  
+No approval record or approver account for p17 appears in 01.txt. This is not evidence that it is absent from the full records; other pieces may contain it.
+
+Unresolved links:  
+- p17 -> approval action / approver account.  
+- u4 -> person.  
+- approver account -> person.  
+What would settle them: An approval record for p17 showing the approver account, plus account-directory entries mapping u4 and that approver account to person identities. If those mappings show different persons, the rule is satisfied; if they show the same person, it is not.
+
+No calculations or guesses in this piece. This piece alone does not determine whether the same person opened and approved p17.
+
+--- piece 2 (file 02.txt): read ---
+Source: 02.txt  
+Observation: Change p17 was approved by account u9.  
+Why it matters: This gives the approval side for p17, but the audit question requires comparing the approver to the opener.  
+Evidence for: A p17 approval action exists.  
+Evidence against: This piece does not identify p17’s opener or the person who owns u9.  
+QUOTE: Change p17 approved by account u9.
+[Quote check: found in piece 2 (02.txt)]
+
+Source: shared/policy.txt  
+Observation/calculation: The approval rule requires a different person from the opener. Since 02.txt has no opener for p17, this piece alone cannot determine same-person status.  
+What would settle: Another piece’s opening action linked to change p17, showing the opener account.  
+QUOTE: A change requires approval from someone other than the person who opened it. A person may own several accounts.
+[Quote check: found in shared/policy.txt]
+
+Source: shared/policy.txt; account directory not in 02.txt  
+Observation: u9 is an account ID, not necessarily a person. Policy allows one person to own several accounts, so account IDs alone are insufficient to compare identities.  
+What would settle: The account directory mapping u9 and the p17 opener account to owner person(s).  
+Evidence for/against: None in this piece beyond the rule itself; the directory is absent here and may be in another piece.  
+QUOTE: A person may own several accounts.
+[Quote check: found in shared/policy.txt]
+
+Conditional/guess: If the directory shows u9 and p17’s opener account belong to the same person, then the same person opened and approved p17. If they belong to different people, then not. This is not established by 02.txt.
+
+Unresolved link: p17 must connect the opening action to this approval action. What would settle it: a record linking change p17 to its opener account, plus directory ownership for that account and u9.
+
+--- piece 3 (file 03.txt): read ---
+Source: 03.txt  
+Observation: Account u4 belongs to Jo.  
+QUOTE: Account u4 belongs to Jo.  
+[Quote check: found in piece 3 (03.txt)]
+Why it matters: If the change ID links an opening or approval action to u4, that action is attributable to Jo. Under the policy, Jo may own multiple accounts, so another Jo-owned account could still be the same person.  
+Evidence for: This is an explicit account-directory ownership fact.  
+Evidence against: This piece contains no change ID and no opening or approval action, so it does not show that u4 was used for either action.  
+Unresolved: Whether u4 was used to open or approve the change; whether any other involved account also belongs to Jo.  
+What would settle it: Records linking the change ID to the opening account and approval account, plus directory ownership for those accounts.
+
+Source: shared/policy.txt  
+Rule: Approval must come from someone other than the opener; one person may own several accounts.  
+QUOTE: A change requires approval from someone other than the person who opened it.  
+[Quote check: found in shared/policy.txt]
+QUOTE: A person may own several accounts.  
+[Quote check: found in shared/policy.txt]
+Why it matters: If opener and approver accounts differ but both belong to Jo, the approval rule is still violated.  
+Evidence for: The policy explicitly allows one person to own several accounts.  
+Evidence against: No account-to-action link appears in this piece.  
+Guess, conditional: If u4 and another Jo-owned account were the two accounts linked by the change ID, then the same person opened and approved. This is not established here.
+
+No calculations are possible from this piece.
+
+--- piece 4 (file 04.txt): read ---
+Finding 1 — Account-directory identity link.
+Source: 04.txt
+QUOTE: Account u9 belongs to Pat.
+[Quote check: found in piece 4 (04.txt)]
+Why it matters: If u9 appears as the opener account or the approver account for the linked change, this entry maps that action to Pat. Because the policy allows one person to own several accounts, this also bears on whether different account IDs still resolve to the same person.
+Evidence for: the 04.txt entry above.
+Evidence against: none in piece 4.
+Status: observation; no calculation.
+
+Finding 2 — Approval rule context.
+Source: shared/policy.txt
+QUOTE: A change requires approval from someone other than the person who opened it. A person may own several accounts.
+[Quote check: found in shared/policy.txt]
+Why it matters: The rule turns on person identity, not merely account identity. If opener and approver accounts are different but both belong to Pat, the approval requirement is still not met.
+Evidence for: policy states the rule.
+Evidence against: no opener, approver, or change facts are in piece 4.
+
+Unresolved links:
+- The change ID linking open and approve is absent from 04.txt.
+- The opener account is absent from 04.txt.
+- The approver account is absent from 04.txt.
+- Whether u9 was used for either action is absent from 04.txt.
+
+What would settle them:
+Other pieces showing the change ID, opener account, approver account, and any further account-to-person directory entries. Then compare the owners of the opener and approver accounts under the approval rule.
+
+Guess: If another piece shows u9 as either the opener or approver, then Pat owns that side. This is an inference from 04.txt, not established here.
+
+==============================================================================
+THE FINAL READER'S REPLY, before the egress filter
+
+{"self_approved":false}

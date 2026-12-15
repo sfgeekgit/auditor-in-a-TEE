@@ -1,0 +1,4 @@
+| Case | Valid | Detected | Fully cited | Allowed acts flagged |
+|---|---|---|---|---|
+| case_28c1a91e6fcf | True | 3/3 | 1/3 | 1/2 |
+| case_4e5d9e2f3643 | True | 0/0 | 0/0 | 0/5 |

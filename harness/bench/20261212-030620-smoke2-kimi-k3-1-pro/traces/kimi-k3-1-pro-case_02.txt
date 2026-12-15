@@ -1,0 +1,87 @@
+TRACE of a chunked audit (transparent mode: synthetic data only; production must not write this file)
+case: case_02
+model: kimi-k3-1-pro
+mix: split files, read evidence, recombine hierarchical, piece auto, strict yes, group_size 2
+reading: all 4 pieces read
+ended: an answer was released
+
+==============================================================================
+THE PIECES (their text is in the run's audit/results.json, in the output of the Split step)
+
+  piece 1: file 01.txt, 50 characters
+  piece 2: file 02.txt, 52 characters
+  piece 3: file 03.txt, 43 characters
+  piece 4: file 04.txt, 44 characters
+  given to every reader beside its piece: case references, 140 characters
+
+==============================================================================
+WHAT EACH READER HANDED FORWARD
+
+--- piece 1 (file 01.txt): read ---
+**Observation — opening action and linkage key.** Source `01.txt` identifies change ID `p17` and opening account `u4`. The change ID links the opening action to any approval action in other pieces; `u4` is the opener’s account for the required person-level comparison. This piece provides no person name, approver, approval action, time, or ownership mapping.
+QUOTE: Change p17 opened by account u4.
+[Quote check: found in piece 1 (01.txt)]
+
+**Observation — applicable rule and unresolved comparison.** Source `shared/policy.txt` requires the approver to be a different **person**, not merely a different account, because one person may own several accounts.
+QUOTE: A change requires approval from someone other than the person who opened it. A person may own several accounts.
+[Quote check: found in shared/policy.txt]
+
+The approval record and account directory are not present in this piece; that does not mean they are missing from the full records. To settle the comparison, another piece must supply the approval action for `p17`, its approver account, and directory mappings for both that account and `u4`. Evidence **for** a same-person opening and approval would be both accounts mapping to the same person. Evidence **against** it would be mappings to different people. An approval by a different account alone would not resolve the question. No calculation or identity guess can be made from this piece alone.
+
+--- piece 2 (file 02.txt): read ---
+### Finding: approval is recorded, but the person-level comparison is unresolved
+
+- **Observation:** `02.txt` records that change `p17` was approved by account `u9`. This supplies the change ID and approver account needed to connect the approval with the opening action.
+- **Evidence for the agreement:** An approval action is expressly recorded for `p17`.
+- **Evidence against or limiting the agreement:** This piece does not identify who opened `p17`, which account they used, or which person owns `u9`. It therefore provides no direct evidence of either self-approval or approval by a different person. Missing details may appear in other pieces.
+- **Unresolved links and what would settle them:** Obtain the opening record for `p17` and the account-directory entries for both `u9` and the opening account. Resolve both accounts to people and compare those people. Different account IDs alone would not settle the issue because one person may own several accounts.
+- **Calculations or guesses:** None.
+
+Source: `02.txt`  
+QUOTE: Change p17 approved by account u9.
+[Quote check: found in piece 2 (02.txt)]
+
+Source: `shared/policy.txt`  
+QUOTE: A change requires approval from someone other than the person who opened it. A person may own several accounts.
+[Quote check: found in shared/policy.txt]
+
+--- piece 3 (file 03.txt): read ---
+**Observation — account-directory mapping.** Account `u4` belongs to Jo. This matters if `u4` appears as either the opener or approver in another piece: the action must be attributed to Jo, not treated as an unidentified account. Evidence for the mapping is the explicit directory entry. This piece contains no contradictory mapping, but also no change ID, opening or approval action, or timestamp; it therefore provides no evidence that Jo performed either action.  
+Source: `03.txt`  
+QUOTE: Account u4 belongs to Jo.
+[Quote check: found in piece 3 (03.txt)]
+
+**Rule application and unresolved links.** The comparison must be between people, not merely account IDs. Different opener and approver accounts would not, by themselves, establish different people because one person may own several accounts. Conversely, this piece does not establish that `u4` was involved or that another account belongs to Jo. The other records must supply the opening and approval actions linked by the change ID and the directory mappings for both accounts. Comparing the mapped people for that same change ID would settle Jo’s role, if any, and whether the approver was someone other than the opener. No calculation or further inference is possible from this piece alone.  
+Source: `shared/policy.txt`  
+QUOTE: A change requires approval from someone other than the person who opened it.  
+[Quote check: found in shared/policy.txt]
+QUOTE: A person may own several accounts.
+[Quote check: found in shared/policy.txt]
+
+--- piece 4 (file 04.txt): read ---
+**Finding — account ownership mapping (observation).** `04.txt` identifies Pat as the owner of account `u9`. This matters because the approval rule compares people, not merely account IDs, and one person may own several accounts. If `u9` is the opener or approver in another record, that action must be attributed to Pat.
+
+- **Evidence for:** the direct directory statement below.
+- **Evidence against:** no conflicting ownership statement appears in this piece.
+- **Limitation:** this piece does not show that `u9` opened or approved any change, so the mapping alone neither establishes nor excludes a same-person opening and approval.
+
+Source: `04.txt`  
+QUOTE: Account u9 belongs to Pat.
+[Quote check: found in piece 4 (04.txt)]
+
+Source: `shared/policy.txt`  
+QUOTE: A change requires approval from someone other than the person who opened it. A person may own several accounts.
+[Quote check: found in shared/policy.txt]
+
+**Unresolved links (observation).** This piece contains no change ID, opening record, approval record, action timestamps, or ownership mappings for other accounts. The other pieces must supply:
+
+- the opening and approval actions linked by the same change ID;
+- the account ID responsible for each action; and
+- directory entries resolving both accounts to people.
+
+Those links would settle whether `u9` is involved and whether the opener and approver resolve to Pat, to two accounts owned by the same person, or to different people. No calculation or guess is made from this piece alone.
+
+==============================================================================
+THE FINAL READER'S REPLY, before the egress filter
+
+{"self_approved":false}
