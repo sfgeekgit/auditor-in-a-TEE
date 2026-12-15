@@ -145,7 +145,7 @@ if (archive) {
     title:group.querySelector('summary span').textContent.toLowerCase(),
     rows:all('li',group).map(item => ({item,words:item.textContent.toLowerCase()}))
   }))
-  function findRuns() {
+  function findRuns(save=true) {
     let count=0
     const term=query.value.trim().toLowerCase()
     for(const {group,counter,title,rows} of groups) {
@@ -160,6 +160,12 @@ if (archive) {
       group.hidden = !matches
       count += matches
     }
+    if (save) {
+      const state=new URLSearchParams()
+      if (term) state.set('search',query.value)
+      for (const sel of selects) if(sel.value) state.set(sel.dataset.col,sel.value)
+      history.replaceState(null,'',location.pathname+location.search+(state.size ? '#'+state : ''))
+    }
     archive.querySelector('#matches').textContent = count
       ? count + (count===1 ? ' folder' : ' folders') : 'No matches. Try fewer filters.'
   }
@@ -171,6 +177,34 @@ if (archive) {
     groups.forEach(({group}) => group.open=false)
     findRuns()
   })
+  function restoreArchive() {
+    const state=new URLSearchParams(location.hash.slice(1))
+    query.value=state.get('search')||''
+    for(const sel of selects)sel.value=state.get(sel.dataset.col)||''
+    findRuns(false)
+    if (state.size) {
+      const hits = groups.filter(b=>!b.group.hidden)
+      if(hits.length===1)hits[0].group.open=true
+      archive.querySelector('.tablefilters').scrollIntoView()
+    }
+  }
   archive.querySelector('.tablefilters').hidden=false
-  findRuns()
+  window.addEventListener('hashchange',restoreArchive)
+  restoreArchive()
+}
+
+const menu = document.querySelector('.exploremenu')
+if (menu) {
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target) || event.target.closest('a')) menu.open = false
+  })
+  document.addEventListener('keydown', event => {
+    if (menu.open && event.key === 'Escape') {
+      menu.open = false
+      menu.querySelector('summary').focus()
+    }
+  })
+  document.addEventListener('focusin', event => {
+    if (!menu.contains(event.target)) menu.open = false
+  })
 }
