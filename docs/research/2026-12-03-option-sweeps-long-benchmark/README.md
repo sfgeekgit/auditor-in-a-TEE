@@ -1,6 +1,6 @@
 # Option sweeps on the long benchmark: 24 mixes of split, read and recombine on two models
 
-3 to 6 December 2026 · run by Nick · 66 batches under `harness/bench/` · a screen of the options, not a measurement
+3 to 6 December 2026 · run by Nick · 65 batches under `harness/bench/` · a screen of the options, not a measurement
 
 **Reconstructed afterwards.** This page was written on 14 December 2026 from the saved run folders, the commit messages and the working notes of the time. It was not written before or during the experiment, and it is shorter than the planned studies' reports. Where the purpose of a run is inferred, the text says so. Every batch is listed, with its settings and scores, in [the experiment catalog](../experiment-catalog.md) and its [table of every batch](../experiment-catalog.csv).
 
@@ -17,8 +17,8 @@ Verdict letters in the lists: F = installation_found, I = insufficient_evidence,
 - Dates: started 3 December 2026 at 20:55, last batch finished 4 December at 00:42. 24 chunked
   batches plus one one-pass baseline, run in four parallel lanes. Run by Nick (through a
   coding-agent session).
-- The question: a first screen of every mix that needs no hand-cut files, on data too large for
-  one reader, to see which mixes run and roughly how they behave. Stated in
+- The question: a first screen of every mix that needs no hand-cut files, on four long cases
+  (each of which also fits in one pass), to see which mixes run and roughly how they behave. Stated in
   the working notes of the time, which call it "a shake-down, not a measurement" and "a screen,
   NOT a measurement" (those notes are not in this repository).
 - Held fixed: seed 0 of Evgeniia's `long` benchmark, 4 cases of about 630,000 characters each.
@@ -196,7 +196,8 @@ Every option combination, scores on each model (DeepSeek batches are the 3 Decem
 - Question (stated in the working notes of the time (not in this repository)): all 44 Kimi chats in section 2 hit the 10-round limit;
   does a cap of 20 rounds change the answers?
 - Fixed: as section 2, recombine = discussion. Varied: rounds 10 -> 20, across the 11 discussion mixes.
-- Outcome: readers failed on a large scale, before any discussion: 5 batches gave 0/4 answers, 5 gave
+- Outcome: readers failed on a large scale (only 33 of 196 pieces were read; eight batches still
+  recorded some discussion messages): 5 batches gave 0/4 answers, 5 gave
   1 to 3 answers with most pieces unread, and only cons-summary-chat ran cleanly (16/16 read, 4/4 answered,
   B 45I, B+GAP 40I, V+C11 87F, V+C7 93F, AUROC 1.0; 10-round: 65I, 60I, 85F, 85F). Per batch, 20-round
   scores:

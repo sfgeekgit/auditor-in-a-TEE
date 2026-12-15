@@ -12,6 +12,17 @@ synthetic inputs, shared files, settings and graders. Keep generated runs and re
 in the private results repository. Verify that the documented examples work from the public
 checkout alone. Omit this reminder from the public snapshot and delete this section after the split.
 
+## When you add runs, add them to the catalog
+
+Every batch in `harness/bench/` is listed in [docs/research/experiment-catalog.csv](docs/research/experiment-catalog.csv),
+and every experiment has an entry in [docs/research/experiment-catalog.md](docs/research/experiment-catalog.md).
+When you commit new batch folders, add a row for each to the table in the same commit (copy the
+columns of a similar row: date, folder, experiment, who ran it, test folder, model, settings, one line
+on what it was for, and the grader's headline numbers). If the batches are a new experiment, add a
+short entry to the page as well: what it asked, what varied, what came out, and what to know before
+trusting it. Say whether the purpose was stated at the time or inferred afterwards. A check, a retry
+or a failed run still gets its row.
+
 ## Rule number one: send nothing more out of the box
 
 Never add code that sends more information out of the box. The box (the server in `webapp/`) exists

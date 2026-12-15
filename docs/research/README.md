@@ -6,9 +6,11 @@ All cases here are synthetic. The harness's [chunking guide](../chunking-options
 and [small examples](../../harness/examples/README.md) explain how to try the methods.
 
 Start with **[the experiment catalog](experiment-catalog.md)**: one entry for every
-experiment that used chunking, in date order, including checks, failed runs and
-experiments with no report of their own.
-**[experiment-catalog.csv](experiment-catalog.csv)** lists every batch.
+experiment in the repository, in date order, including checks, failed runs and
+experiments with no report of their own. Part one is the experiments that used chunking.
+Part two is the audits without chunking: benchmark runs, model comparisons and the red
+team's attack tests. **[experiment-catalog.csv](experiment-catalog.csv)** lists every
+batch and who ran it.
 
 ## Studies, in date order
 
@@ -26,7 +28,7 @@ write-up. They are shorter, and they say where a purpose is inferred.
   Twenty-four mixes of split, read and recombine on two models, with one-pass
   baselines; then a retry check, a 20-round discussion limit and an overlap check.
 - **7 December · [Twelve long multi-violation exports](2026-12-07-multi-violation-exports/README.md)** · reconstructed.
-  Chunked audits of exports too large for one pass, on two models.
+  Chunked audits of twelve exports larger than the harness's one-pass size check, on two models.
 - **11 December · [Shared reference documents: a check](2026-12-11-shared-reference-check/README.md)** · reconstructed.
   The shared-reference feature run against every shipped example.
 - **Night of 11 to 12 December · [Where evidence survives a chunked audit](2026-12-11-overnight-chunking/README.md)** · planned.

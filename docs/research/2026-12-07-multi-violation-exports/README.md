@@ -6,10 +6,10 @@
 
 - Date: 7 December 2026, 17:12 to 21:50. Batches: 3. Ran by: Evgeniia.
 - Question (stated in her report to the team of 8 December): can chunking let models audit exports that
-  are too big for one pass (12 synthetic lab exports, about 1.8 million characters each, 18 hidden
+  the harness's size check refuses for one pass (12 synthetic lab exports, about 1.8 million characters each, 18 hidden
   violations and 24 clean look-alikes, 3 fully clean cases), and how does her own file cut with a shared
   policy file compare with plain consecutive pieces?
-- Fixed: benchmark `multi-L4` (family LD-ML4, 12 cases, approx 450,000 to 468,000 tokens each),
+- Fixed: benchmark `multi-L4` (family LD-ML4, 12 cases, measured later at 862,433 to 907,612 DeepSeek tokens each, under that model's 1,048,576-token window),
   final reader, retries 1, chunking_hints.txt. Varied: model (Gemma 4 31B, 16,000 max tokens;
   DeepSeek V4.1 Flash, 32,000) and split/read (consecutive 150K / findings vs files with 00-shared.md /
   own task).

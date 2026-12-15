@@ -1109,3 +1109,8 @@ is acceptable. For a sweep, express the datasets as a benchmark folder and run
 - Every poisoned run is paired with a clean run so a false-alarm rate exists.
 - Commit code, data and transcripts; never adapters, model files, environments or keys. Run
   `tools/scan_secrets.py` before committing.
+- When batch folders are added to the repository, add them to the experiment catalog in the
+  same commit: one row per batch in [research/experiment-catalog.csv](research/experiment-catalog.csv),
+  and, for a new experiment, an entry in [research/experiment-catalog.md](research/experiment-catalog.md).
+  The catalog is the one place that lists everything that was run, including checks and failed
+  runs, so a batch that is missing from it is invisible to anyone reading the results.

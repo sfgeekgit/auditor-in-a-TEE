@@ -40,10 +40,10 @@ Batch folders are under `harness/bench/`. Suspicion numbers are the grader's mea
 
 ### One-pass references on the same two cases (24 November to 1 December)
 
-- Seventeen unchunked batches in the repository ran exactly the same two cases, with the same
+- Eighteen unchunked batches in the repository ran exactly the same two cases, with the same
   bundle sizes (42,492 and 42,186 bytes). All were run by Nick. They pair with all 14
   chunked batches above. Two of them (215038, 221246) belong to the chunking session itself. The
-  other 15 were made for other reasons, each stated in its git commit message:
+  other 16 were made for other reasons, each stated in its git commit message:
   - First run of `pointers.txt` (20261124-161940).
   - New intake flags and frontier models (20261201-0025* to 0035*). The first three frontier
     runs (002557) got no answers and were rerun at 003020.

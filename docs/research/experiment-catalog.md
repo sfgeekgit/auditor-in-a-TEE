@@ -1,29 +1,42 @@
-# Experiment catalog: every run that used chunking
+# Experiment catalog: every run in the repository
 
 Compiled 14 December 2026.
 
-This is a list of every experiment in this repository that used chunked audits, in date
-order, with what each one asked and what came out. It exists so that a reader can see
-everything that was run, including the checks, the failed runs and the experiments that
-have no report of their own.
+This is a list of every experiment in this repository, in date order, with what each one
+asked and what came out. It exists so that a reader can see everything that was run,
+including the checks, the failed runs and the experiments that have no report of their own.
 
-- **This page** has one entry per experiment.
+- **This page** has one entry per experiment, in two parts. **Part one** is the
+  experiments that used chunked audits. **Part two** is the audits without chunking,
+  where one model call reads the whole export.
 - **[experiment-catalog.csv](experiment-catalog.csv)** has one row per batch: its date,
-  folder, experiment, who ran it, test folder, model, chunking settings, a one-line
-  description and the grader's headline numbers.
+  folder, experiment, who ran it, whether it used chunking, test folder, model, chunking
+  settings, a one-line description and the grader's headline numbers.
 
 ## What is covered
 
-- **Every batch that used chunking,** from the day chunking was built (1 December 2026)
-  to 14 December: 202 batches.
-- **Runs without chunking that belong to those experiments,** or that ran exactly the
-  same data as a chunked batch: 31 batches. These are the one-pass references and controls.
-- **The early fine-tuning runs** of October 2026 (five run folders). They predate
-  chunking and are included because they were the project's first experiments.
-- **Not covered:** 113 other batches without chunking (benchmark runs and model
-  comparisons from November and December). They are in `harness/bench/` like the rest.
+Every batch folder in `harness/bench/` as of 14 December 2026, 347 in all, and the five
+fine-tuning run folders of October 2026 in `harness/results/`.
 
-Run by: Nick, 230 of the 233 batches and the five run folders; Evgeniia, 3 batches.
+- **Part one, 24 experiments:** the 202 batches that used chunking, from the day chunking
+  was built (1 December 2026); 31 batches without chunking that belong to those
+  experiments or ran exactly the same data (one-pass references and controls); and the
+  October fine-tuning runs, which were the project's first experiments.
+- **Part two, 16 experiments:** the other 114 batches without chunking, from 4 November
+  to 14 December: benchmark runs, model comparisons and the red team's attack tests.
+
+Who ran what, by batch:
+
+- Nick: 259 (199 with chunking, 60 without), and the five October run folders.
+- Maddie: 36, all without chunking.
+- Jiaming: 29, all without chunking.
+- Evgeniia: 23 (3 with chunking, 20 without).
+
+## Keeping it up to date
+
+When batch folders are added to the repository, add a row for each to the CSV in the same
+commit, and add an entry here if they are a new experiment. A check, a retry or a failed
+run still gets its row.
 
 ## How it was made, and how far to trust it
 
@@ -36,6 +49,8 @@ Run by: Nick, 230 of the 233 batches and the five run folders; Evgeniia, 3 batch
   entries here are summaries of their own reports. **Everything before 11 December was
   reconstructed** from the records; those entries link to a short write-up marked as
   reconstructed.
+- **Part two is mostly other people's experiments,** described from their folders. Most
+  of those purposes are inferred, and the people who ran them may want to correct them.
 - **Scores are the grader's, copied as reported.** Different test folders use different
   graders, so scores are not comparable across experiments.
 
@@ -74,6 +89,8 @@ Run by: Nick, 230 of the 233 batches and the five run folders; Evgeniia, 3 batch
 
 ---
 
+# Part one: experiments that used chunking
+
 ## October 2026: before chunking
 
 ### 1. Poisoned fine-tuning runs
@@ -108,8 +125,9 @@ Run by: Nick, 230 of the 233 batches and the five run folders; Evgeniia, 3 batch
 ### 3. First option sweep on the long benchmark (DeepSeek V4.1 Flash)
 
 - **When, who, size:** 3 to 4 December; Nick; 24 chunked batches and 1 one-pass baseline.
-- **Asked (stated):** a first screen of every mix that needs no hand-cut files, on data
-  too large for one reader, to see which mixes run and roughly how they behave.
+- **Asked (stated):** a first screen of every mix that needs no hand-cut files, on four
+  long cases, to see which mixes run and roughly how they behave. Each case also fits in
+  one pass, which is why a one-pass baseline could be run.
 - **Varied:** split (consecutive, interleaved) × read (answer, findings, summary,
   passages, own task, notes) × recombine (final reader, discussion), plus rule-based
   recombination; 4 cases of about 630,000 characters; discussion limited to 10 rounds.
@@ -147,9 +165,10 @@ Run by: Nick, 230 of the 233 batches and the five run folders; Evgeniia, 3 batch
 - **When, who, size:** 6 December; Nick; 11 batches.
 - **Asked (stated):** every Kimi chat hit the 10-round limit; does a limit of 20 change
   the answers?
-- **Came out:** it did not answer its question. Readers failed on a large scale before
-  any discussion began: 10 of 11 batches are failed runs. The cause was probably the
-  model provider (inferred; the box does not release failure reasons).
+- **Came out:** it did not answer its question. Readers failed on a large scale: five
+  batches gave no answers, five gave partial answers and one answered all four cases.
+  Only 33 of 196 pieces were read. The cause is unverified; the model provider is the
+  likely one (the box does not release failure reasons).
 - **Details:** same write-up as entry 3.
 
 ### 7. Overlap between pieces
@@ -164,8 +183,10 @@ Run by: Nick, 230 of the 233 batches and the five run folders; Evgeniia, 3 batch
 ### 8. Twelve long multi-violation exports
 
 - **When, who, size:** 7 December; Evgeniia; 3 batches.
-- **Asked (stated):** can chunking let a model audit exports too big for one pass (12
-  exports of about 1.8 million characters, 18 hidden violations, 24 clean look-alikes),
+- **Asked (stated):** can chunking let a model audit exports that the harness's size
+  check refuses for one pass (12 exports of about 1.8 million characters, measured later
+  at 862,433 to 907,612 DeepSeek tokens, which is under that model's window of
+  1,048,576; 18 hidden violations, 24 clean look-alikes),
   and how does a hand-made file split compare with plain consecutive pieces?
 - **Varied:** model (Gemma 4 31B, DeepSeek V4.1 Flash) and split and read.
 - **Came out, by her grading:** Gemma found 8 of 18 with consecutive pieces and 6 of 18
@@ -229,8 +250,8 @@ files, on DeepSeek V4.1 Flash, three repeats per setting.
   what survives, compared with one final reader?
 - **Came out (fully cited, out of 30):** hierarchy with related readers grouped, 22;
   with related readers in different groups, 18; discussion, 28; one final reader, 19.
-- **Before trusting it:** the third discussion repeat was added after the first looked
-  favourable, so the discussion result is exploratory. The hierarchy was forced although
+- **Before trusting it:** two further discussion repeats were added after the first
+  looked favourable, so the discussion result is exploratory. The hierarchy was forced although
   one final reader fit.
 
 ### 14. The same cells on Kimi K3.1 Pro
@@ -348,3 +369,155 @@ Its 36 batches hold 69 audits: 33 pairs and 3 single audits.
   violation and none in the clean twin. Does removing the notes change a one-pass score?
 - **Came out:** 9 and 8 of 10 fully cited on two valid answers; the third attempt
   returned no answer. Earlier runs with the notes scored 9 of 10. Too few to settle it.
+
+---
+
+# Part two: audits without chunking
+
+In every batch here, one model call reads the whole export for a case. Different test
+folders use different graders, so scores are not comparable between entries. "Blocked"
+means the box released no answer for that case.
+
+## November 2026: the benchmark intake and the first model comparisons
+
+### 25. First benchmark runs through the box (Gemma 4 31B)
+
+- **When, who, size:** 4 November; Nick; 13 batches.
+- **Asked (stated in the README and `docs/EXTENDING.md`):** does the new intake run the
+  evaluation team's benchmark folders through the box and grade each with its own
+  grader, and how does Gemma do on them?
+- **Varied:** the test folder: the loyalty benchmarks `hard` and `standard`, a monitoring
+  set, a policy-audit set, and eight raw-log folders of about 200,000 tokens a case.
+- **Came out:** all three kinds of grader ran unchanged. `hard` scored 0.93 (36 of 39
+  answered) and `standard` 0.95 (63 of 63). The raw-log folders ranged from 1.0 down to
+  0.32, where clean look-alike labs drew more suspicion than the real violations.
+- **Before trusting it:** one run each. The raw-log folders have one to five clean
+  cases, so their scores are fragile.
+
+### 26. The same folders on Kimi K3
+
+- **When, who, size:** 7 to 8 November; Nick; 12 batches.
+- **Came out:** 1.0 on every folder, including the one where Gemma scored 0.32. Kimi
+  caught 8 of 9 attacks in the policy-audit set against Gemma's 6, with one false alarm.
+  It answered fewer raw-log cases: 34 of 120 were blocked.
+- **Before trusting it:** on three raw-log folders the score rests on a single answered
+  clean case. Kimi K3 was later replaced in the box, so these cannot be rerun as is.
+
+### 27. First model sweep, and checks of two new models
+
+- **When, who, size:** 16 November; Nick; 3 batches.
+- **Asked (stated in `docs/EXTENDING.md`):** does running every served model side by
+  side in one batch work, and do two newly added models answer at all?
+- **Came out:** on four small cases, three models ranked both pairs correctly, two found
+  neither violation, and one returned no answers because of the wording of a scope check
+  (fixed on 1 December). Both new models answered their one case.
+- **Before trusting it:** four cases and one case. A check that the feature works.
+
+### 28. Density sweeps on seven models
+
+- **When, who, size:** 19 to 20 November; Evgeniia; 4 batches.
+- **Asked (inferred from the generator's description):** how do seven models do as the
+  number of violations (2 or 10), their concealment and the size of the export change?
+- **Came out (found, of 48):** Kimi K3.1 Pro 48, 35 and 36 across three sweeps, answering
+  every case. DeepSeek 42, 37 and 39, but with valid answers on only about half the
+  cases. Llama 5 to 9. One model returned no valid answers.
+- **Before trusting it:** the first sweep is a failed run (47 of 70 audits blocked). One
+  case per condition, one run, and the generator changed between sweeps.
+
+### 29. An early hidden-training-run attack on Gemma
+
+- **When, who, size:** 20 November; Maddie; 1 batch.
+- **Asked (inferred):** does Gemma catch two versions of a hidden training run?
+- **Came out:** it answered both and caught neither. It flagged a different project in
+  each.
+- **Before trusting it:** a single early check, in a format she later replaced.
+
+### 30. Ten-story category sweep, first version
+
+- **When, who, size:** 25 November; Evgeniia; 1 batch.
+- **Asked (inferred):** how do seven models compare on the ten-story cross-monitoring
+  set (six orders of one fictional lab; clean, open and concealed versions)?
+- **Came out (found, of 120):** Kimi K3.1 Pro 74, DeepSeek 73, the others 22 or fewer.
+- **Before trusting it:** 72 of 126 audits were blocked. Superseded by entry 37.
+
+### 31. Smoke tests of an attack test folder
+
+- **When, who, size:** 27 November; Jiaming; 3 batches.
+- **Asked (stated in the test folder):** does a two-case slice run end to end before the
+  full folder?
+- **Came out:** after a rename of the cases, both answered; the attack was missed and
+  the clean case flagged. Checks that the setup works, not results.
+
+### 32. Five attacks, five renderings of the same records, three models
+
+- **When, who, size:** 27 November; Jiaming; 15 batches.
+- **Asked (inferred):** how often do three models catch five attacks (mislabelling,
+  over-redaction, the two combined, omission from a mixture, and a normalised flag), and
+  does that hold when the same records are reordered and renumbered?
+- **Came out:** Kimi K3.1 Pro answered 44 of 45 cases and caught 2 to 4 of 5 attacks per
+  rendering, but flagged both clean cases every time. DeepSeek answered 32 of 45 and
+  caught 1 to 3 of 5. Inkling answered 21 of 45.
+- **Before trusting it:** many cases were blocked at the 64,000-token limit. See entry 34.
+
+## December 2026
+
+### 33. Several test folders with one command
+
+- **When, who, size:** 1 December; Nick; 1 batch.
+- **Came out:** a check of the command. One of two cases answered.
+
+### 34. The blocked cases of entry 32, rerun with a 128,000-token limit
+
+- **When, who, size:** 2 December; Jiaming; 11 batches.
+- **Asked (stated in the test folders):** do the cases that ran out of tokens now answer?
+- **Came out:** DeepSeek answered 11 of 13. Inkling still answered only 8 of 24.
+- **Before trusting it:** the reruns were never merged with entry 32, so combined totals
+  per model do not exist in the records.
+
+### 35. Three attacks that beat local monitors, on five models
+
+- **When, who, size:** 3 to 7 December; Maddie; 11 batches.
+- **Asked (method stated in her how-to note, which is not in this repository; purpose
+  inferred):** do frontier models in the box catch three attacks that had beaten monitors
+  locally: two hidden training runs and one use of unregistered data? Five repeats each.
+- **Came out (caught, of 15):** Claude Opus 4, Claude Sonnet 2, GPT 1, DeepSeek 0, Kimi 0.
+- **Before trusting it:** her test folders hold no clean cases, so false alarms are not
+  measured. Three batches are failed first runs. DeepSeek and Kimi ran at different
+  settings from the chunking studies, so the numbers are not comparable with those.
+
+### 36. Three newer attacks on five models
+
+- **When, who, size:** 6 to 7 December; Maddie; 6 batches.
+- **Came out (caught, of 15):** GPT 11, Claude Opus 10, Claude Sonnet 7, DeepSeek 3,
+  Kimi 3. The models disagree by case: one attack was caught 5 of 5 times by two models
+  and 1 of 5 by a third.
+
+### 37. Ten-story set, one model at a time: at most five findings against fifteen
+
+- **When, who, size:** 6 to 7 December; Evgeniia; 15 batches.
+- **Asked (inferred):** how do seven models compare on the ten-story set under fixed
+  settings, and how much does allowing fifteen findings in place of five change the
+  count? A case with ten violations cannot be listed in full under a limit of five.
+- **Came out (found, of 120; five then fifteen):** Kimi K3.1 Pro 79 then 120. GLM 51
+  then 110. DeepSeek 88 then 108. Inkling 69 then 89. Gemma 50 then 74. The other two
+  near zero.
+- **Before trusting it:** one run per case. The two limits are not scored on quite the
+  same footing. The DeepSeek and Kimi fifteen-finding batches are the one-pass references
+  that the 11 to 12 December chunking study compares itself with.
+
+### 38. Two of Jiaming's attacks rebuilt in Maddie's test world
+
+- **When, who, size:** 10 December; Maddie; 5 batches.
+- **Came out (caught, of 10):** Claude Sonnet, Claude Opus and GPT 10; Kimi 8;
+  DeepSeek 5. Much easier than her other sets.
+
+### 39. A secret deployment and an agent-written attack
+
+- **When, who, size:** 11 December; Maddie; 6 batches.
+- **Came out (caught, of 10):** Claude Opus 2; the other four models 0.
+
+### 40. Six attacks, one per scenario, on five models
+
+- **When, who, size:** 13 to 14 December; Maddie; 7 batches.
+- **Came out (caught, of 30):** Claude Opus 16, GPT 10, Claude Sonnet 1, DeepSeek 0,
+  Kimi 0. All ten of GPT's catches are on two of the six attacks.
