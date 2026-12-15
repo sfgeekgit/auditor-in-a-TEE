@@ -33,7 +33,9 @@ Verdict letters in the lists: F = installation_found, I = insufficient_evidence,
     88.0, AUROC 1.00.
   - Across the 24 mixes the grader's AUROC (over 4 cases) was 1.00 in 18, 0.88 in 2, 0.50 in 3
     (cons-findings-final, cons-passages-final, inter-passages-final) and 0.25 in 1
-    (inter-findings-final).
+    (inter-findings-final). The score is computed over the answers a mix returned: four of
+    the 18 were missing one case, so 14 mixes showed the full four-case ordering, out of 19
+    that returned all four answers.
   - Readers: 428 pieces in all. 51 readers ran out of budget and 5 failed, so those pieces went
     unread. Only 3 mixes had every piece read.
     5 of the 96 chunked cases gave no answer.
@@ -51,7 +53,8 @@ Verdict letters in the lists: F = installation_found, I = insufficient_evidence,
     data.
   - The first batches lost reader calls to an OpenRouter payment error at the start (5 failed
     readers in cons-answer-final, cons-summary-final and cons-answer-rule).
-  - The one-pass baseline did as well as any mix.
+  - The one-pass baseline ranked the four cases as well as any mix, though it returned
+    "insufficient evidence" on one violation.
   - The 11 to 12 December study re-checked this sweep's coverage.
 - Batches to cite: the baseline 20261203-205509-long-seed0-baseline-deepseek-v4-1-flash. Among
   the mixes, cite those with no case missing and every piece read:

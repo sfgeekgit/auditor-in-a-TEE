@@ -131,9 +131,12 @@ run still gets its row.
 - **Varied:** split (consecutive, interleaved) × read (answer, findings, summary,
   passages, own task, notes) × recombine (final reader, discussion), plus rule-based
   recombination; 4 cases of about 630,000 characters; discussion limited to 10 rounds.
-- **Came out:** 18 of 24 mixes ranked both violations above both clean cases. Discussion
-  mixes mostly kept both violations high; final-reader mixes often lost one. The one-pass
-  baseline did as well as any mix. 43 of 44 group chats ran to the 10-round limit.
+- **Came out:** 19 of the 24 mixes returned all four answers, and in 14 of those both
+  violations ranked above both clean cases. (18 mixes scored a perfect ranking over the
+  answers they returned, but four of them were missing a case.) Discussion mixes mostly
+  kept both violations high; final-reader mixes often lost one. The one-pass baseline also
+  ranked the four cases perfectly, though it returned "insufficient evidence" on one
+  violation. 43 of 44 group chats ran to the 10-round limit.
 - **Before trusting it:** one run of 4 cases per mix. 56 of 428 pieces went unread
   (readers out of budget or failed), so the mix is confounded with missing data.
 - **Details:** [2026-12-03-option-sweeps-long-benchmark](2026-12-03-option-sweeps-long-benchmark/README.md),
